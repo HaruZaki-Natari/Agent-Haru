@@ -138,10 +138,18 @@ jobs:
         shell: bash
         run: |
           mkdir -p android-shell/app/src/main/assets/www
+          echo "WB=$WB"; "$WB" --version || true
+          ls rust-game/target/wasm32-unknown-unknown/release/ | head -n 20
+          set +e
           "$WB" --target web --no-typescript \
             --out-dir android-shell/app/src/main/assets/www \
             --outfile haru_io_games \
-            rust-game/target/wasm32-unknown-unknown/release/haru_io_games.wasm
+            rust-game/target/wasm32-unknown-unknown/release/haru_io_games.wasm 2>&1 | tee wb.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            grep -v '^$' wb.log 2>/dev/null | head -n 30 | while IFS= read -r line; do echo "::error::WB $line"; done
+            exit "$STATUS"
+          fi
           cp index.html android-shell/app/src/main/assets/www/index.html
           ls -lh android-shell/app/src/main/assets/www/
 
