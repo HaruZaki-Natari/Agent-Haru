@@ -130,6 +130,9 @@ jobs:
       - name: Configure Android manifest, icons & version
         shell: bash
         run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "sdk.dir=${SDK_ROOT}" > android-wrapper/android/local.properties
+
           GRADLE_FILE="android-wrapper/android/app/build.gradle"
           if [ -f "$GRADLE_FILE" ]; then
             sed -i 's/versionName ".*"/versionName "${{ steps.meta.outputs.version }}"/' "$GRADLE_FILE"
@@ -141,11 +144,12 @@ jobs:
           fi
 
           if [ -f "public/pwa-512x512.png" ]; then
-            for dir in android-wrapper/android/app/src/main/res/mipmap-*; do
-              if [ -d "$dir" ]; then
-                cp public/pwa-512x512.png "$dir/ic_launcher.png"
-                cp public/pwa-512x512.png "$dir/ic_launcher_round.png"
-              fi
+            rm -rf android-wrapper/android/app/src/main/res/mipmap-anydpi-v26
+            for density in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+              dir="android-wrapper/android/app/src/main/res/${density}"
+              mkdir -p "$dir"
+              cp public/pwa-512x512.png "$dir/ic_launcher.png"
+              cp public/pwa-512x512.png "$dir/ic_launcher_round.png"
             done
           fi
 
@@ -154,7 +158,7 @@ jobs:
         run: |
           cd android-wrapper/android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon --stacktrace
           mkdir -p ../../release-artifacts
           cp app/build/outputs/apk/debug/app-debug.apk "../../release-artifacts/Agent-Haru-v${{ steps.meta.outputs.version }}.apk"
 

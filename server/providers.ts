@@ -814,7 +814,11 @@ export async function executeAgentStream(
 
   const ctx: ToolRuntimeContext = {
     github: req.github,
-    kvMemory: req.kvMemory || {},
+    kvMemory: { ...(req.kvMemory || {}) },
+    knowledgeDocs: req.knowledgeDocs || [],
+    onMemoryChange: (updatedMemory) => {
+      emit('memory_update', { memory: updatedMemory });
+    },
   };
 
   const prepared = prepareLongContextMessages(
@@ -826,9 +830,13 @@ export async function executeAgentStream(
   const baseInstruction =
     req.agent.systemInstruction ||
     'You are Agent Haru, a fast and precise AI assistant.';
+  const kbHint =
+    req.knowledgeDocs && req.knowledgeDocs.length > 0
+      ? `\n\n[Active Knowledge Base: ${req.knowledgeDocs.length} document(s) loaded (${req.knowledgeDocs.map((d) => d.title).join(', ')}). Use knowledge_search whenever relevant.]`
+      : '';
   const fullSystemInstruction = prepared.memorySystemBlock
-    ? `${baseInstruction}\n\n${prepared.memorySystemBlock}`
-    : baseInstruction;
+    ? `${baseInstruction}${kbHint}\n\n${prepared.memorySystemBlock}`
+    : `${baseInstruction}${kbHint}`;
 
   let emittedAnyText = false;
   const wrappedEmit: SseEmitter = (event, data) => {

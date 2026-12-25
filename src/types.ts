@@ -192,6 +192,32 @@ export interface ChatThread {
   messages: ChatMessage[];
 }
 
+export interface KnowledgeDoc {
+  id: string;
+  title: string;
+  mimeType: string;
+  size: number;
+  content: string;
+  chunks: string[];
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface WorkflowStep {
+  id: string;
+  title: string;
+  agentId: string;
+  promptTemplate: string;
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  name: string;
+  description: string;
+  steps: WorkflowStep[];
+  createdAt: string;
+}
+
 export interface AgentRunRequest {
   messages: Array<{
     role: 'user' | 'assistant';
@@ -205,6 +231,11 @@ export interface AgentRunRequest {
   mcpServers: McpServerConfig[];
   github?: GithubWorkspaceConfig;
   kvMemory?: Record<string, string>;
+  knowledgeDocs?: Array<{
+    id: string;
+    title: string;
+    chunks: string[];
+  }>;
   chatOptions?: {
     thinkingLevel?: ThinkingLevel;
     webSearchEnabled?: boolean;

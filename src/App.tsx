@@ -2,25 +2,31 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, PanelLeftOpen } from 'lucide-react';
 import { ChatSidebar, SettingsPanelType } from './components/ChatSidebar';
 import { ChatWorkspace } from './components/ChatWorkspace';
+import { CommandPalette } from './components/CommandPalette';
 import { GithubView } from './components/GithubView';
+import { KnowledgeView } from './components/KnowledgeView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PluginsMcpView } from './components/PluginsMcpView';
 import { ProvidersView } from './components/ProvidersView';
 import { ReleaseView } from './components/ReleaseView';
+import { WorkflowsView } from './components/WorkflowsView';
 import {
   DEFAULT_AGENTS,
   DEFAULT_GITHUB_CONFIG,
   DEFAULT_MCP_SERVERS,
   DEFAULT_PLUGINS,
   DEFAULT_PROVIDERS,
+  DEFAULT_WORKFLOWS,
 } from './data/defaults';
 import {
   AgentProfile,
   ChatThread,
   GithubWorkspaceConfig,
+  KnowledgeDoc,
   McpServerConfig,
   PluginDefinition,
   ProviderConfig,
+  WorkflowDefinition,
 } from './types';
 
 function loadStored<T>(key: string, fallback: T): T {
@@ -31,6 +37,25 @@ function loadStored<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function mergeDefaultPlugins(saved: PluginDefinition[]): PluginDefinition[] {
+  const existingIds = new Set(saved.map((p) => p.id));
+  const missing = DEFAULT_PLUGINS.filter((p) => !existingIds.has(p.id));
+  return missing.length > 0 ? [...saved, ...missing] : saved;
+}
+
+function mergeDefaultAgents(saved: AgentProfile[]): AgentProfile[] {
+  const newBuiltinIds = ['builtin-knowledge-search', 'builtin-data-transform'];
+  return saved.map((ag) => {
+    if (ag.id === 'agent-haru-turbo' || ag.id === 'agent-haru-coder') {
+      const missing = newBuiltinIds.filter((id) => !ag.enabledPluginIds.includes(id));
+      if (missing.length > 0) {
+        return { ...ag, enabledPluginIds: [...ag.enabledPluginIds, ...missing] };
+      }
+    }
+    return ag;
+  });
 }
 
 function createInitialThread(agentId: string, providerId?: string): ChatThread {
@@ -51,6 +76,7 @@ export function App() {
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const [settingsPanel, setSettingsPanel] = useState<SettingsPanelType>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [darkMode, setDarkMode] = useState<boolean>(() =>
     loadStored('haru_dark_mode', true)
   );
@@ -59,7 +85,7 @@ export function App() {
     loadStored('haru_providers_v1', DEFAULT_PROVIDERS)
   );
   const [plugins, setPlugins] = useState<PluginDefinition[]>(() =>
-    loadStored('haru_plugins_v1', DEFAULT_PLUGINS)
+    mergeDefaultPlugins(loadStored('haru_plugins_v1', DEFAULT_PLUGINS))
   );
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>(() =>
     loadStored('haru_mcp_v1', DEFAULT_MCP_SERVERS)
@@ -68,7 +94,7 @@ export function App() {
     loadStored('haru_github_v1', DEFAULT_GITHUB_CONFIG)
   );
   const [agents, setAgents] = useState<AgentProfile[]>(() =>
-    loadStored('haru_agents_v1', DEFAULT_AGENTS)
+    mergeDefaultAgents(loadStored('haru_agents_v1', DEFAULT_AGENTS))
   );
   const [threads, setThreads] = useState<ChatThread[]>(() => {
     const saved = loadStored<ChatThread[]>('haru_threads_v1', []);
@@ -78,9 +104,26 @@ export function App() {
   const [activeThreadId, setActiveThreadId] = useState<string>(() =>
     loadStored('haru_active_thread_v1', '')
   );
-  const [kvMemory] = useState<Record<string, string>>(() =>
+  const [kvMemory, setKvMemory] = useState<Record<string, string>>(() =>
     loadStored('haru_kv_memory_v1', {})
   );
+  const [knowledgeDocs, setKnowledgeDocs] = useState<KnowledgeDoc[]>(() =>
+    loadStored('haru_knowledge_v1', [])
+  );
+  const [workflows, setWorkflows] = useState<WorkflowDefinition[]>(() =>
+    loadStored('haru_workflows_v1', DEFAULT_WORKFLOWS)
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -114,6 +157,18 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('haru_active_thread_v1', JSON.stringify(activeThreadId));
   }, [activeThreadId]);
+
+  useEffect(() => {
+    localStorage.setItem('haru_kv_memory_v1', JSON.stringify(kvMemory));
+  }, [kvMemory]);
+
+  useEffect(() => {
+    localStorage.setItem('haru_knowledge_v1', JSON.stringify(knowledgeDocs));
+  }, [knowledgeDocs]);
+
+  useEffect(() => {
+    localStorage.setItem('haru_workflows_v1', JSON.stringify(workflows));
+  }, [workflows]);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || threads[0];
   const activeAgent = agents.find((a) => a.id === activeThread.agentId) || agents[0];
@@ -167,6 +222,29 @@ export function App() {
     setSettingsPanel(null);
   };
 
+  const handleSendWorkflowResultToChat = (title: string, finalOutput: string) => {
+    const now = new Date().toISOString();
+    const newThread: ChatThread = {
+      id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: title.slice(0, 42) || 'Workflow Result',
+      agentId: activeAgent.id,
+      providerId: activeAgent.providerId,
+      createdAt: now,
+      updatedAt: now,
+      messages: [
+        {
+          id: `msg_${Date.now()}_wf`,
+          role: 'assistant',
+          content: finalOutput,
+          createdAt: now,
+        },
+      ],
+    };
+    setThreads((prev) => [newThread, ...prev]);
+    setActiveThreadId(newThread.id);
+    setSettingsPanel(null);
+  };
+
   return (
     <div className="h-screen w-full flex overflow-hidden bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100">
       <ChatSidebar
@@ -215,9 +293,12 @@ export function App() {
             mcpServers={mcpServers}
             github={github}
             kvMemory={kvMemory}
+            onSaveKvMemory={setKvMemory}
+            knowledgeDocs={knowledgeDocs}
             darkMode={darkMode}
             onToggleDarkMode={() => setDarkMode((d) => !d)}
             onOpenSettingsPanel={setSettingsPanel}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           />
         ) : (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -242,6 +323,25 @@ export function App() {
                 </button>
               </div>
             </div>
+
+            {settingsPanel === 'workflows' && (
+              <WorkflowsView
+                workflows={workflows}
+                onSaveWorkflows={setWorkflows}
+                agents={agents}
+                providers={providers}
+                plugins={plugins}
+                mcpServers={mcpServers}
+                github={github}
+                kvMemory={kvMemory}
+                knowledgeDocs={knowledgeDocs}
+                onSendResultToChat={handleSendWorkflowResultToChat}
+              />
+            )}
+
+            {settingsPanel === 'knowledge' && (
+              <KnowledgeView docs={knowledgeDocs} onSaveDocs={setKnowledgeDocs} />
+            )}
 
             {settingsPanel === 'providers' && (
               <ProvidersView
@@ -314,6 +414,24 @@ export function App() {
           </div>
         )}
       </main>
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        threads={threads}
+        agents={agents}
+        providers={providers}
+        onSelectThread={setActiveThreadId}
+        onNewChat={handleNewChat}
+        onSwitchProvider={(providerId) =>
+          setThreads((prev) =>
+            prev.map((t) =>
+              t.id === activeThread.id ? { ...t, providerId } : t
+            )
+          )
+        }
+        onOpenPanel={setSettingsPanel}
+      />
 
       <OfflineIndicator />
     </div>

@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   Bot,
   Cpu,
   GitBranch,
+  GitMerge,
   MessageSquare,
   PanelLeftClose,
   Pin,
@@ -14,7 +16,14 @@ import {
 } from 'lucide-react';
 import { AgentProfile, ChatThread } from '../types';
 
-export type SettingsPanelType = 'providers' | 'plugins' | 'github' | 'release' | null;
+export type SettingsPanelType =
+  | 'workflows'
+  | 'knowledge'
+  | 'providers'
+  | 'plugins'
+  | 'github'
+  | 'release'
+  | null;
 
 interface ChatSidebarProps {
   isOpen: boolean;
@@ -236,10 +245,12 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
           )}
         </div>
 
-        {/* Bottom Sidebar Navigation: Settings & Integrations */}
+        {/* Bottom Sidebar Navigation: Workflows, Knowledge, Settings & Release */}
         <div className="p-2.5 border-t border-slate-200 dark:border-slate-800/80 space-y-0.5">
           {(
             [
+              ['workflows', 'Multi-Step Workflows', GitMerge],
+              ['knowledge', 'Knowledge Base (RAG)', BookOpen],
               ['providers', 'Providers & API Keys', Cpu],
               ['plugins', 'Plugins & MCP Hub', Plug],
               ['github', 'GitHub Workspace', GitBranch],

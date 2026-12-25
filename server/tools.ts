@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import vm from 'node:vm';
 import {
   GithubWorkspaceConfig,
@@ -24,6 +25,12 @@ export interface UnifiedToolSpec {
 export interface ToolRuntimeContext {
   github?: GithubWorkspaceConfig;
   kvMemory?: Record<string, string>;
+  onMemoryChange?: (memory: Record<string, string>) => void;
+  knowledgeDocs?: Array<{
+    id: string;
+    title: string;
+    chunks: string[];
+  }>;
 }
 
 const GITHUB_HEADERS = (token?: string): Record<string, string> => {
@@ -378,13 +385,129 @@ async function executeBuiltinTool(
       const op = String(args.operation || 'list');
       const memory = ctx.kvMemory || {};
       if (op === 'list') return { keys: Object.keys(memory), memory };
-      const key = String(args.key || '');
+      const key = String(args.key || '').trim();
+      if (!key) throw new Error('Memory key is required.');
       if (op === 'get') return { key, value: memory[key] ?? null };
       if (op === 'set') {
         memory[key] = String(args.value ?? '');
+        ctx.onMemoryChange?.({ ...memory });
         return { saved: true, key, value: memory[key] };
       }
+      if (op === 'delete') {
+        delete memory[key];
+        ctx.onMemoryChange?.({ ...memory });
+        return { deleted: true, key };
+      }
       throw new Error(`Unsupported memory operation: ${op}`);
+    }
+
+    case 'knowledge_search': {
+      const query = String(args.query || '').trim();
+      if (!query) throw new Error('Knowledge search query is required.');
+      const topK = Math.min(Math.max(Number(args.topK) || 5, 1), 12);
+      const docs = ctx.knowledgeDocs || [];
+      if (docs.length === 0) {
+        return {
+          query,
+          matches: [],
+          note: 'No active Knowledge Base documents are currently enabled.',
+        };
+      }
+
+      const terms = query
+        .toLowerCase()
+        .split(/[\s,.;:!?/\\()[\]{}"'`]+/)
+        .filter((t) => t.length >= 2);
+      const fullQueryLower = query.toLowerCase();
+
+      const scored: Array<{ docTitle: string; chunkIndex: number; score: number; text: string }> = [];
+      for (const doc of docs) {
+        const titleLower = doc.title.toLowerCase();
+        doc.chunks.forEach((chunk, chunkIndex) => {
+          const lower = chunk.toLowerCase();
+          let score = 0;
+          if (lower.includes(fullQueryLower)) score += 10;
+          if (titleLower.includes(fullQueryLower)) score += 6;
+          for (const term of terms) {
+            let idx = 0;
+            let hits = 0;
+            while ((idx = lower.indexOf(term, idx)) !== -1 && hits < 5) {
+              hits++;
+              idx += term.length;
+            }
+            if (hits > 0) score += 2 + hits;
+            if (titleLower.includes(term)) score += 2;
+          }
+          if (score > 0 || terms.length === 0) {
+            scored.push({
+              docTitle: doc.title,
+              chunkIndex,
+              score: score || 1,
+              text: chunk.slice(0, 1400),
+            });
+          }
+        });
+      }
+
+      scored.sort((a, b) => b.score - a.score);
+      return {
+        query,
+        totalDocsSearched: docs.length,
+        matches: scored.slice(0, topK),
+      };
+    }
+
+    case 'data_transform': {
+      const op = String(args.operation || '');
+      const input = String(args.input ?? '');
+      switch (op) {
+        case 'sha256':
+          return {
+            operation: op,
+            hash: crypto.createHash('sha256').update(input, 'utf8').digest('hex'),
+          };
+        case 'base64_encode':
+          return {
+            operation: op,
+            output: Buffer.from(input, 'utf8').toString('base64'),
+          };
+        case 'base64_decode':
+          return {
+            operation: op,
+            output: Buffer.from(input, 'base64').toString('utf8'),
+          };
+        case 'csv_to_json': {
+          const lines = input
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          if (lines.length === 0) return { rows: [] };
+          const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
+          const rows = lines.slice(1, 201).map((line) => {
+            const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+            const obj: Record<string, string> = {};
+            headers.forEach((h, i) => {
+              obj[h || `col_${i}`] = cols[i] ?? '';
+            });
+            return obj;
+          });
+          return { headers, count: rows.length, rows };
+        }
+        case 'regex_extract': {
+          const pattern = String(args.pattern || '');
+          if (!pattern) throw new Error('Regex pattern is required.');
+          const re = new RegExp(pattern, 'g');
+          const matches: string[] = [];
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(input)) !== null && matches.length < 100) {
+            matches.push(m[0]);
+            if (m[0] === '') re.lastIndex++;
+          }
+          return { pattern, count: matches.length, matches };
+        }
+        default:
+          throw new Error(`Unsupported data_transform operation: ${op}`);
+      }
     }
 
     default:

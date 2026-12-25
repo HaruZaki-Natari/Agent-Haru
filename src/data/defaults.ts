@@ -4,6 +4,7 @@ import {
   McpServerConfig,
   PluginDefinition,
   ProviderConfig,
+  WorkflowDefinition,
 } from '../types';
 
 export const DEFAULT_PROVIDERS: ProviderConfig[] = [
@@ -197,11 +198,48 @@ export const DEFAULT_PLUGINS: PluginDefinition[] = [
     parameters: {
       type: 'object',
       properties: {
-        operation: { type: 'string', description: 'Operation', enum: ['list', 'get', 'set'] },
+        operation: { type: 'string', description: 'Operation', enum: ['list', 'get', 'set', 'delete'] },
         key: { type: 'string', description: 'Memory key name' },
         value: { type: 'string', description: 'Value to store when operation is set' },
       },
       required: ['operation'],
+    },
+  },
+  {
+    id: 'builtin-knowledge-search',
+    name: 'knowledge_search',
+    description: 'Search the user’s persistent Knowledge Base documents (RAG) and return the most relevant passages.',
+    category: 'Knowledge',
+    enabled: true,
+    mode: 'builtin',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Keywords or question to search in the Knowledge Base' },
+        topK: { type: 'integer', description: 'Max number of matching chunks to return (default 5)' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    id: 'builtin-data-transform',
+    name: 'data_transform',
+    description: 'Compute SHA-256 hashes, Base64 encode/decode, parse CSV to JSON, or run regex extraction cleanly.',
+    category: 'Compute',
+    enabled: true,
+    mode: 'builtin',
+    parameters: {
+      type: 'object',
+      properties: {
+        operation: {
+          type: 'string',
+          description: 'Operation to perform',
+          enum: ['sha256', 'base64_encode', 'base64_decode', 'csv_to_json', 'regex_extract'],
+        },
+        input: { type: 'string', description: 'Input text or CSV string' },
+        pattern: { type: 'string', description: 'Regex pattern (required for regex_extract)' },
+      },
+      required: ['operation', 'input'],
     },
   },
 ];
@@ -328,7 +366,7 @@ export const DEFAULT_AGENTS: AgentProfile[] = [
     name: 'Haru Core',
     role: 'High-Speed Autonomous Agent',
     systemInstruction:
-      'You are Agent Haru, a fast, precise engineering and research AI agent. Use tools whenever real-time web data, computation, or GitHub inspection helps give an accurate, grounded answer. Respond clearly and concisely in the user’s language.',
+      'You are Agent Haru, a fast, precise engineering and research AI agent. Use tools whenever real-time web data, Knowledge Base search, computation, or GitHub inspection helps give an accurate, grounded answer. Respond clearly and concisely in the user’s language.',
     providerId: 'builtin-gemini-helium',
     enabledPluginIds: DEFAULT_PLUGINS.map((p) => p.id),
     enabledMcpIds: [],
@@ -348,10 +386,81 @@ export const DEFAULT_AGENTS: AgentProfile[] = [
       'builtin-web-fetch',
       'builtin-http-request',
       'builtin-memory',
+      'builtin-knowledge-search',
+      'builtin-data-transform',
     ],
     enabledMcpIds: [],
     turboMode: false,
     parallelTools: true,
     maxSteps: 8,
+  },
+];
+
+export const DEFAULT_WORKFLOWS: WorkflowDefinition[] = [
+  {
+    id: 'wf-deep-research',
+    name: 'Deep Research & Executive Brief',
+    description: 'Search live sources & Knowledge Base, cross-verify facts, then produce an executive summary with action plan.',
+    createdAt: '2026-12-25T00:00:00.000Z',
+    steps: [
+      {
+        id: 'step-1',
+        title: 'Gather & Verify Sources',
+        agentId: 'agent-haru-turbo',
+        promptTemplate:
+          'Research the following topic thoroughly using web_search, web_fetch, and knowledge_search if relevant. List verified facts with source URLs:\n\n{{input}}',
+      },
+      {
+        id: 'step-2',
+        title: 'Synthesize Executive Brief',
+        agentId: 'agent-haru-coder',
+        promptTemplate:
+          'Using the verified research notes below, produce a structured executive brief with Key Findings, Opportunities, Risks, and Concrete Next Steps:\n\nTopic: {{input}}\n\nResearch Notes:\n{{prev}}',
+      },
+    ],
+  },
+  {
+    id: 'wf-github-audit',
+    name: 'GitHub Repo Audit & Roadmap',
+    description: 'Inspect repository files & commits on GitHub, audit architecture & bugs, and draft a prioritized release checklist.',
+    createdAt: '2026-12-25T00:00:00.000Z',
+    steps: [
+      {
+        id: 'step-1',
+        title: 'Inspect Repo & Recent Commits',
+        agentId: 'agent-haru-coder',
+        promptTemplate:
+          'Use github_repo_inspect to inspect files, recent commits, and open issues for: {{input}}',
+      },
+      {
+        id: 'step-2',
+        title: 'Security & Release Checklist',
+        agentId: 'agent-haru-turbo',
+        promptTemplate:
+          'Based on the repository inspection below, write a prioritized engineering & release roadmap with concrete improvements:\n\n{{prev}}',
+      },
+    ],
+  },
+  {
+    id: 'wf-build-app-spec',
+    name: 'Product Spec + Working Prototype',
+    description: 'Design a clean technical specification first, then generate a live previewable single-file HTML/JS prototype.',
+    createdAt: '2026-12-25T00:00:00.000Z',
+    steps: [
+      {
+        id: 'step-1',
+        title: 'Architecture & UX Spec',
+        agentId: 'agent-haru-coder',
+        promptTemplate:
+          'Design a concise, practical architecture and UI component spec for:\n\n{{input}}',
+      },
+      {
+        id: 'step-2',
+        title: 'Interactive HTML Prototype',
+        agentId: 'agent-haru-turbo',
+        promptTemplate:
+          'Build a complete, polished single-file ```html interactive prototype implementing the spec below:\n\n{{prev}}',
+      },
+    ],
   },
 ];
