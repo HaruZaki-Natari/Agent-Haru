@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI (release-native-apk.yml) rewrites these two lines from the release version.
-        versionCode = 10101
-        versionName = "1.1.1"
+        versionCode = 10102
+        versionName = "1.1.2"
     }
 
     buildTypes {
@@ -60,6 +60,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material:material-icons-core")
 
     // Networking + coroutines. JSON uses Android's built-in org.json (no extra dep).

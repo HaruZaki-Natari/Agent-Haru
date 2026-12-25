@@ -1,5 +1,13 @@
 package com.haruzaki.agentharu.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +33,10 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,7 +89,12 @@ private fun AssistantBody(message: ChatMessage, onOpenSettings: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        } else if (message.isStreaming && message.error == null) {
+        }
+        AnimatedVisibility(
+            visible = displayContent.isBlank() && message.isStreaming && message.error == null,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
@@ -132,6 +148,9 @@ private fun AssistantBody(message: ChatMessage, onOpenSettings: () -> Unit) {
 @Composable
 fun ChatScreen(viewModel: ChatViewModel, onOpenSettings: () -> Unit) {
     var input by remember { mutableStateOf("") }
+    var welcomeShown by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { welcomeShown = true }
     val listState = rememberLazyListState()
     val messages = viewModel.messages
     val settings = viewModel.settings
@@ -168,6 +187,9 @@ fun ChatScreen(viewModel: ChatViewModel, onOpenSettings: () -> Unit) {
                         )
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 actions = {
                     IconButton(
                         onClick = { viewModel.newChat() },
@@ -216,20 +238,37 @@ fun ChatScreen(viewModel: ChatViewModel, onOpenSettings: () -> Unit) {
                             )
                         }
                     } else {
-                        IconButton(
+                        val sendContainer by animateColorAsState(
+                            targetValue = if (input.isNotBlank()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            label = "sendBg"
+                        )
+                        val sendContent by animateColorAsState(
+                            targetValue = if (input.isNotBlank()) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            label = "sendFg"
+                        )
+                        FilledIconButton(
                             onClick = { submit() },
                             enabled = input.isNotBlank(),
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(48.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = sendContainer,
+                                contentColor = sendContent,
+                                disabledContainerColor = sendContainer,
+                                disabledContentColor = sendContent
+                            )
                         ) {
                             Icon(
                                 Icons.Filled.Send,
                                 contentDescription = "ส่ง",
-                                tint = if (input.isNotBlank()) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
@@ -261,6 +300,11 @@ fun ChatScreen(viewModel: ChatViewModel, onOpenSettings: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(20.dp))
+                    AnimatedVisibility(
+                        visible = welcomeShown,
+                        enter = fadeIn(tween(450)) + slideInVertically(tween(450)) { it / 4 }
+                    ) {
+                    Column {
                     for (prompt in QUICK_PROMPTS) {
                         OutlinedButton(
                             onClick = { viewModel.send(prompt) },
@@ -274,6 +318,8 @@ fun ChatScreen(viewModel: ChatViewModel, onOpenSettings: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                     Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
                         Text("ตั้งค่าการเชื่อมต่อ AI (ใส่ API Key / Server URL)")
+                    }
+                    }
                     }
                 }
             } else {

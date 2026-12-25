@@ -1,5 +1,15 @@
 package com.haruzaki.agentharu.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +36,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -119,7 +130,14 @@ fun TaskPlanCard(message: ChatMessage) {
     val elapsedMs = message.startedAtEpochMs?.let { (now - it).coerceAtLeast(0L) }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(
             1.dp, MaterialTheme.colorScheme.outline
@@ -191,6 +209,21 @@ fun TaskPlanCard(message: ChatMessage) {
                 )
             }
 
+            if (message.plan.isNotEmpty()) {
+                val animatedProgress by animateFloatAsState(
+                    targetValue = if (total > 0) done.toFloat() / total.toFloat() else 0f,
+                    label = "planProgress"
+                )
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.outline
+                )
+            }
+
             if (!collapsed) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 if (message.plan.isNotEmpty()) {
@@ -204,15 +237,19 @@ fun TaskPlanCard(message: ChatMessage) {
                                     PlanStatusIcon(task.status)
                                 }
                                 Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = task.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = when (task.status) {
+                                val titleColor by animateColorAsState(
+                                    targetValue = when (task.status) {
                                         PlanStatus.COMPLETED -> MaterialTheme.colorScheme.onSurfaceVariant
                                         PlanStatus.IN_PROGRESS -> MaterialTheme.colorScheme.onSurface
                                         PlanStatus.ERROR -> MaterialTheme.colorScheme.error
                                         PlanStatus.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
+                                    label = "planTitleColor"
+                                )
+                                Text(
+                                    text = task.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = titleColor,
                                     fontWeight = if (task.status == PlanStatus.IN_PROGRESS) {
                                         FontWeight.Medium
                                     } else {
@@ -254,7 +291,11 @@ fun TaskPlanCard(message: ChatMessage) {
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    if (showLog) {
+                    AnimatedVisibility(
+                        visible = showLog,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
