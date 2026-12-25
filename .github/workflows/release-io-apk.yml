@@ -143,7 +143,6 @@ jobs:
           set +e
           "$WB" --target web --no-typescript \
             --out-dir android-shell/app/src/main/assets/www \
-            --outfile haru_io_games \
             rust-game/target/wasm32-unknown-unknown/release/haru_io_games.wasm 2>&1 | tee wb.log
           STATUS=${PIPESTATUS[0]}
           if [ "$STATUS" -ne 0 ]; then

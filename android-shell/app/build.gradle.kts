@@ -35,7 +35,9 @@ android {
 }
 
 dependencies {
-    // No app dependencies: the whole game (Rust -> WebAssembly) is embedded as
-    // offline assets under app/src/main/assets/www and opened by the tiny
-    // WebView shell in MainActivity. No network access is ever required.
+    // The whole game (Rust -> WebAssembly) is embedded as offline assets under
+    // app/src/main/assets/www. WebViewAssetLoader serves those assets to the
+    // WebView over a fake https origin on-device, so ES-module/WASM loading
+    // works — still fully offline, no network is ever used.
+    implementation("androidx.webkit:webkit:1.11.0")
 }
