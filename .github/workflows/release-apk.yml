@@ -44,7 +44,25 @@ jobs:
           java-version: '21'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+
+          mkdir -p "${SDK_ROOT}/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e" > "${SDK_ROOT}/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd" > "${SDK_ROOT}/licenses/android-sdk-preview-license"
+
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1 || true)"
+          fi
+          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+            (yes || true) | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || true
+          else
+            echo "Warning: sdkmanager not found at ${SDK_ROOT}, relying on Gradle auto-download"
+          fi
 
       - name: Resolve version and live app URL
         id: meta
@@ -74,7 +92,7 @@ jobs:
           mkdir -p android-wrapper/www
           cp -r dist/* android-wrapper/www/
 
-          cat > android-wrapper/package.json <<'EOF'
+          cat > android-wrapper/package.json <<EOF
           {
             "name": "agent-haru-android",
             "version": "${{ steps.meta.outputs.version }}",
@@ -105,7 +123,7 @@ jobs:
           EOF
 
           cd android-wrapper
-          npm install
+          npm install --no-audit --no-fund
           npx cap add android
           npx cap sync android
 
@@ -113,10 +131,12 @@ jobs:
         shell: bash
         run: |
           GRADLE_FILE="android-wrapper/android/app/build.gradle"
-          sed -i 's/versionName ".*"/versionName "${{ steps.meta.outputs.version }}"/' "$GRADLE_FILE"
+          if [ -f "$GRADLE_FILE" ]; then
+            sed -i 's/versionName ".*"/versionName "${{ steps.meta.outputs.version }}"/' "$GRADLE_FILE"
+          fi
 
           MANIFEST="android-wrapper/android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.RECORD_AUDIO" "$MANIFEST"; then
+          if [ -f "$MANIFEST" ] && ! grep -q "android.permission.RECORD_AUDIO" "$MANIFEST"; then
             sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>/' "$MANIFEST"
           fi
 
