@@ -109,6 +109,7 @@ jobs:
             echo "## Rust build errors" >> "$GITHUB_STEP_SUMMARY"
             grep -E "^error(\[|:)" wasm-build.log 2>/dev/null | head -n 120 >> "$GITHUB_STEP_SUMMARY" || true
             grep -E "^error(\[|:)" wasm-build.log 2>/dev/null | head -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -A12 -m1 "^error" wasm-build.log 2>/dev/null | while IFS= read -r line; do echo "::error::CTX $line"; done
             exit "$STATUS"
           fi
 
