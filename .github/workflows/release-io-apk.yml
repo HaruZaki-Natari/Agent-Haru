@@ -1,0 +1,212 @@
+name: Build & Release Haru.io APK (Rust)
+
+# Builds the all-Rust offline .io games (rust-game/, compiled to WebAssembly)
+# and packages them with the tiny Android shell (android-shell/) into an APK.
+#  - Push to main touching game code: build + upload artifact only
+#  - Push a tag v0.1 (or v0.1.0) / manual dispatch: build + publish GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.1 or 0.1.1, without v prefix)'
+        required: true
+        default: '0.1'
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - main
+    paths:
+      - 'rust-game/**'
+      - 'android-shell/**'
+      - 'index.html'
+      - '.github/workflows/release-io-apk.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: haruio-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-rust-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and versionCode
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+          else
+            VERSION="$(grep -o 'versionName = "[^"]*"' android-shell/app/build.gradle.kts | head -n1 | sed 's/.*"\(.*\)"/\1/')"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Invalid version: $VERSION (expected X.Y or X.Y.Z)" >&2
+            exit 1
+          fi
+          CODE="$(echo "$VERSION" | awk -F. '{ p = ($3 == "" ? 0 : $3); print $1*10000 + $2*100 + p }')"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Releasing Haru.io v${VERSION} (versionCode ${CODE})"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK packages (platform 35)
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          mkdir -p "${SDK_ROOT}/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e" > "${SDK_ROOT}/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd" > "${SDK_ROOT}/licenses/android-sdk-preview-license"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1 || true)"
+          fi
+          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+            (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+              "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          else
+            echo "Warning: sdkmanager not found at ${SDK_ROOT}, relying on Gradle auto-download"
+          fi
+
+      - name: Setup Rust (wasm32 target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Download wasm-bindgen CLI (matches Cargo.toml)
+        shell: bash
+        run: |
+          mkdir -p /tmp/wb
+          curl -fsSL -o /tmp/wb.tar.gz \
+            "https://github.com/rust-lang/wasm-bindgen/releases/download/0.2.100/wasm-bindgen-0.2.100-x86_64-unknown-linux-musl.tar.gz"
+          tar -xzf /tmp/wb.tar.gz -C /tmp/wb
+          WB="$(find /tmp/wb -name wasm-bindgen -type f | head -n1)"
+          echo "wasm-bindgen binary: $WB"
+          chmod +x "$WB"
+          echo "WB=$WB" >> "$GITHUB_ENV"
+          "$WB" --version
+
+      - name: Build Rust games to WebAssembly
+        shell: bash
+        working-directory: rust-game
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set +e
+          cargo build --release --target wasm32-unknown-unknown 2>&1 | tee wasm-build.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            echo "## Rust build errors" >> "$GITHUB_STEP_SUMMARY"
+            grep -E "^error(\[|:)" wasm-build.log 2>/dev/null | head -n 120 >> "$GITHUB_STEP_SUMMARY" || true
+            grep -E "^error(\[|:)" wasm-build.log 2>/dev/null | head -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$STATUS"
+          fi
+
+      - name: Generate JS bindings and embed game into the APK assets
+        shell: bash
+        run: |
+          mkdir -p android-shell/app/src/main/assets/www
+          "$WB" --target web --no-typescript \
+            --out-dir android-shell/app/src/main/assets/www \
+            --outfile haru_io_games \
+            rust-game/target/wasm32-unknown-unknown/release/haru_io_games.wasm
+          cp index.html android-shell/app/src/main/assets/www/index.html
+          ls -lh android-shell/app/src/main/assets/www/
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Stamp version and generate the Gradle wrapper
+        shell: bash
+        working-directory: android-shell
+        run: |
+          sed -i "s/versionCode = [0-9]*/versionCode = ${{ steps.meta.outputs.version_code }}/" app/build.gradle.kts
+          sed -i "s/versionName = \"[^\"]*\"/versionName = \"${{ steps.meta.outputs.version }}\"/" app/build.gradle.kts
+          gradle wrapper --gradle-version 8.9 --distribution-type bin
+          grep -E 'versionCode|versionName|applicationId' app/build.gradle.kts
+
+      - name: Build APKs (debug = installable, release = unsigned)
+        shell: bash
+        working-directory: android-shell
+        run: |
+          chmod +x gradlew
+          set +e
+          ./gradlew assembleDebug assembleRelease --stacktrace --no-daemon 2>&1 | tee gradle-build.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            echo "## Gradle build errors" >> "$GITHUB_STEP_SUMMARY"
+            grep -E "^e: |FAILURE|What went wrong|Could not resolve|Execution failed for task" gradle-build.log 2>/dev/null | head -n 120 >> "$GITHUB_STEP_SUMMARY" || true
+            grep -E "^e: " gradle-build.log 2>/dev/null | head -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -A3 "What went wrong" gradle-build.log 2>/dev/null | head -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$STATUS"
+          fi
+
+      - name: Collect APK artifacts and verify the package
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          cp android-shell/app/build/outputs/apk/debug/app-debug.apk \
+             "release-artifacts/HaruIO-v${{ steps.meta.outputs.version }}.apk"
+          cp android-shell/app/build/outputs/apk/release/app-release-unsigned.apk \
+             "release-artifacts/HaruIO-v${{ steps.meta.outputs.version }}-unsigned.apk" || true
+          ls -lh release-artifacts/
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$SDK_ROOT/build-tools/35.0.0/aapt" dump badging \
+            "release-artifacts/HaruIO-v${{ steps.meta.outputs.version }}.apk" | head -n 5 || true
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HaruIO-v${{ steps.meta.outputs.version }}-apk
+          path: release-artifacts/*.apk
+
+      - name: Publish GitHub Release with APK
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Haru.io ${{ steps.meta.outputs.tag }} (Rust / Android)
+          draft: false
+          prerelease: false
+          body: |
+            ## Haru.io ${{ steps.meta.outputs.tag }} — รวมเกม .io ออฟไลน์ (เขียนด้วย Rust ทั้งหมด)
+
+            โหลดไฟล์ **`HaruIO-v${{ steps.meta.outputs.version }}.apk`** ไปติดตั้งได้เลย
+            ไม่ต้องต่อเน็ต ไม่ต้องสมัครอะไร — ทุกเกมรันออฟไลน์ในเครื่องด้วยโค้ด Rust (WebAssembly) ที่ฝังอยู่ใน APK
+
+            ### เกมที่มีในแอพเดียว (3 เกม)
+            - 🐍 **งูยาวทะลวงโลก** (slither.io) — เก็บลูกแก้วเร่งโต หลบงูตัวอื่น อย่าชนใคร
+            - 🫧 **เซลล์ยักษ์กลืนโลก** (agar.io) — กินจุดเล็ก ๆ ให้ตัวใหญ่ กลืนเซลล์เล็กกว่า ระวังไวรัส
+            - 🛡️ **รถถังคึกคะนอง** (diep.io) — ยิงรูปทรงเก็บ XP อัปเกรด ดวลรถถัง AI
+
+            ตัวละครมีสไปรต์หลายเฟรม (กะพริบตา ขาสลับก้าว ปากอ้า) ให้เคลื่อนไหวแบบแอนิเมชัน
+
+            ### วิธีเล่น
+            เปิดแอพ → เลือกการ์ดเกม → บังคับด้วยเมาส์/นิ้วสัมผัส หรือคีย์บอร์ด (WASD/ลูกศร) ตามคำแนะนำใต้จอเกม
+
+            ### หมายเหตุเรื่องลายเซ็น
+            - ไฟล์หลักที่ติดตั้งได้เลยเป็น **debug-signed APK** (สำหรับติดตั้งส่วนตัว/ทดสอบ)
+            - ไฟล์ `-unsigned.apk` คือ release build ยังไม่เซ็น ใช้เซ็นด้วย keystore ของตัวเองก่อนขึ้น Play Store
+
+            `versionCode ${{ steps.meta.outputs.version_code }}` · Package: `com.haruzaki.haruio`
+          files: release-artifacts/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

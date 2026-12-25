@@ -1,0 +1,15 @@
+# Rust build output (CI regenerates the WebAssembly)
+rust-game/target/
+rust-game/Cargo.lock
+
+# Generated WebAssembly bindings/assets inside the Android shell (CI fills these)
+android-shell/app/src/main/assets/www/*
+!android-shell/app/src/main/assets/www/.gitkeep
+
+# Android / Gradle
+.gradle/
+**/build/
+android-shell/app/build/
+local.properties
+*.apk
+*.aab
