@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AppWindow,
   BookOpen,
   Bot,
   Cpu,
@@ -8,6 +9,7 @@ import {
   MessageSquare,
   Plug,
   Plus,
+  Radio,
   Rocket,
   Search,
   X,
@@ -64,6 +66,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onOpenPanel(null);
         onNewChat();
       },
+    },
+    {
+      id: 'studio',
+      label: 'Open App Studio (Build & Play)',
+      sublabel: 'Build interactive apps & games with AI and test them live',
+      icon: <AppWindow className="w-4 h-4 text-blue-500" />,
+      run: () => onOpenPanel('studio'),
+    },
+    {
+      id: 'remote',
+      label: 'Open Remote Mission Control',
+      sublabel: 'Pair PC workstation bridge, run background cloud tasks & one-tap approvals',
+      icon: <Radio className="w-4 h-4 text-rose-500" />,
+      run: () => onOpenPanel('remote'),
     },
     {
       id: 'workflows',

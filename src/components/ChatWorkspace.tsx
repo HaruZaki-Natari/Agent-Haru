@@ -2,14 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  AppWindow,
   AudioLines,
   BookOpen,
   Bot,
+  Braces,
   Brain,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Code2,
   Columns2,
   Command,
   Copy,
@@ -22,6 +25,7 @@ import {
   GitBranch,
   Globe,
   Image as ImageIcon,
+  Laptop,
   Link2,
   Loader2,
   Mic,
@@ -31,8 +35,11 @@ import {
   Pencil,
   Pin,
   Plus,
+  Radio,
   RotateCcw,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Slash,
   SlidersHorizontal,
   Square,
@@ -57,13 +64,14 @@ import {
   McpServerConfig,
   PluginDefinition,
   ProviderConfig,
+  RemoteWorkstationConfig,
   RunMetrics,
   ThinkingLevel,
   ToolExecutionTrace,
 } from '../types';
 import { fileToChatAttachment, formatBytes } from '../utils/attachments';
 import { SettingsPanelType } from './ChatSidebar';
-import { CodeBlockRenderer } from './CodeBlockRenderer';
+import { CodeBlockRenderer, CodeStudioContext } from './CodeBlockRenderer';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -82,10 +90,12 @@ interface ChatWorkspaceProps {
   kvMemory: Record<string, string>;
   onSaveKvMemory: (mem: Record<string, string>) => void;
   knowledgeDocs: KnowledgeDoc[];
+  remoteWorkstation: RemoteWorkstationConfig;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onOpenSettingsPanel: (panel: SettingsPanelType) => void;
   onOpenCommandPalette: () => void;
+  onOpenInAppStudio: (code: string, lang: string) => void;
 }
 
 const QUICK_STARTERS = [
@@ -164,10 +174,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   kvMemory,
   onSaveKvMemory,
   knowledgeDocs,
+  remoteWorkstation,
   darkMode,
   onToggleDarkMode,
   onOpenSettingsPanel,
   onOpenCommandPalette,
+  onOpenInAppStudio,
 }) => {
   const activeAgent = agents.find((a) => a.id === thread.agentId) || agents[0];
   const activeProviderId = thread.providerId || activeAgent.providerId;
@@ -212,6 +224,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [showSlashMenu, setShowSlashMenu] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
+  const [requireApproval, setRequireApproval] = useState(false);
+  const [pendingApproval, setPendingApproval] = useState<{
+    runId: string;
+    callId: string;
+    toolName: string;
+    args: Record<string, unknown>;
+  } | null>(null);
+  const [approvalNote, setApprovalNote] = useState('');
+  const [showGetCodeModal, setShowGetCodeModal] = useState(false);
+  const [sdkLang, setSdkLang] = useState<'typescript' | 'python' | 'curl'>('typescript');
+  const [copiedSdk, setCopiedSdk] = useState(false);
 
   // Voice recording & live speech dictation state
   const [isRecording, setIsRecording] = useState(false);
@@ -378,12 +401,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         knowledgeDocs: knowledgeDocs
           .filter((d) => d.enabled)
           .map((d) => ({ id: d.id, title: d.title, chunks: d.chunks })),
+        remoteWorkstation: remoteWorkstation.enabled ? remoteWorkstation : undefined,
         chatOptions: {
           thinkingLevel: effectiveThinking,
           webSearchEnabled,
           urlContextEnabled,
           temperature: effectiveTemperature,
+          responseFormat: thread.responseFormat,
           pinnedFacts: thread.pinnedFacts || [],
+          requireApproval,
         },
       }),
       signal: controller.signal,
@@ -447,7 +473,31 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         ),
       }));
     }
+    setPendingApproval(null);
+    setApprovalNote('');
     setIsStreaming(false);
+  };
+
+  const submitToolApproval = async (approved: boolean) => {
+    if (!pendingApproval) return;
+    const current = pendingApproval;
+    const note = approvalNote.trim() || undefined;
+    setPendingApproval(null);
+    setApprovalNote('');
+    try {
+      await fetch('/api/agent/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          runId: current.runId,
+          callId: current.callId,
+          approved,
+          note,
+        }),
+      });
+    } catch {
+      // ignore if stream already terminated
+    }
   };
 
   const runPrompt = async (
@@ -690,6 +740,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               typeof payload.memory === 'object'
             ) {
               onSaveKvMemory(payload.memory as Record<string, string>);
+            } else if (evName === 'approval_required') {
+              const reqInfo = {
+                runId: String(payload.runId || ''),
+                callId: String(payload.callId || ''),
+                toolName: String(payload.toolName || ''),
+                args: (payload.args as Record<string, unknown>) || {},
+              };
+              setPendingApproval(reqInfo);
+              if (
+                typeof window !== 'undefined' &&
+                'Notification' in window &&
+                Notification.permission === 'granted' &&
+                document.hidden
+              ) {
+                new Notification('Agent Haru · Approval Required', {
+                  body: `Approve ${reqInfo.toolName} to continue?`,
+                });
+              }
             } else if (evName === 'metrics') {
               patchAssistant((m) => {
                 if (autoSpeak && m.content) {
@@ -718,6 +786,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       } finally {
         abortControllersRef.current = [];
         activeAssistantMsgIdRef.current = null;
+        setPendingApproval(null);
+        setApprovalNote('');
         setIsStreaming(false);
       }
     }
@@ -962,6 +1032,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <Download className="w-3.5 h-3.5" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowGetCodeModal(true)}
+            title="Get AI Studio SDK Code (TypeScript, Python, cURL)"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Code2 className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Get Code</span>
+          </button>
 
           <button
             type="button"
@@ -1244,14 +1324,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         )}
 
                         {msg.content ? (
-                          <div className="prose prose-sm dark:prose-invert max-w-none text-slate-800 dark:text-slate-200 leading-relaxed break-words">
-                            <ReactMarkdown
-                              remarkPlugins={[remarkGfm]}
-                              components={{ code: CodeBlockRenderer }}
-                            >
-                              {msg.content}
-                            </ReactMarkdown>
-                          </div>
+                          <CodeStudioContext.Provider value={onOpenInAppStudio}>
+                            <div className="prose prose-sm dark:prose-invert max-w-none text-slate-800 dark:text-slate-200 leading-relaxed break-words">
+                              <ReactMarkdown
+                                remarkPlugins={[remarkGfm]}
+                                components={{ code: CodeBlockRenderer }}
+                              >
+                                {msg.content}
+                              </ReactMarkdown>
+                            </div>
+                          </CodeStudioContext.Provider>
                         ) : !msg.error && !msg.stopped ? (
                           <div className="flex items-center gap-2 text-xs text-slate-500">
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
@@ -1387,6 +1469,50 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           {/* Bottom Multimodal Composer + Top-Up Feature Strip */}
           <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0E131D]">
             <div className="max-w-3xl mx-auto space-y-2.5 relative">
+              {/* One-Tap Approval Gate Banner */}
+              {pendingApproval && (
+                <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                      <ShieldAlert className="w-4 h-4 shrink-0" />
+                      <span>
+                        Approval Required: <code className="font-mono">{pendingApproval.toolName}</code>
+                      </span>
+                    </div>
+                  </div>
+                  <pre className="rounded-lg bg-slate-950/90 text-slate-200 p-2 text-[11px] font-mono overflow-x-auto max-h-28">
+                    {JSON.stringify(pendingApproval.args, null, 2)}
+                  </pre>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={approvalNote}
+                      onChange={(e) => setApprovalNote(e.target.value)}
+                      placeholder="Optional steering note if declining..."
+                      className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => submitToolApproval(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Approve &amp; Run
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => submitToolApproval(false)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 cursor-pointer"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Slash Commands Popover */}
               {showSlashMenu && (
                 <div className="absolute bottom-full left-0 mb-2 z-40 w-80 max-w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111622] shadow-xl p-1.5 space-y-0.5">
@@ -1550,6 +1676,68 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 >
                   <Link2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">URL Reader</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setRequireApproval((v) => !v)}
+                  title="Require one-tap approval before executing code, shell, or mutating HTTP/MCP actions"
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    requireApproval
+                      ? 'border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                      : 'border-slate-200 dark:border-slate-700/90 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Safe Gate</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenSettingsPanel('remote')}
+                  title="Open Remote Mission Control & Workstation Bridge"
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    remoteWorkstation.enabled
+                      ? 'border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      : 'border-slate-200 dark:border-slate-700/90 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {remoteWorkstation.enabled ? (
+                    <Laptop className="w-3.5 h-3.5" />
+                  ) : (
+                    <Radio className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {remoteWorkstation.enabled ? remoteWorkstation.name || 'PC Bridge' : 'Remote'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateThread((t) => ({
+                      ...t,
+                      responseFormat: t.responseFormat === 'json' ? 'text' : 'json',
+                    }))
+                  }
+                  title="Force strict JSON structured response"
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    thread.responseFormat === 'json'
+                      ? 'border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400'
+                      : 'border-slate-200 dark:border-slate-700/90 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Braces className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">JSON</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenSettingsPanel('studio')}
+                  title="Open App Studio to build and live-play web apps & games"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700/90 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <AppWindow className="w-3.5 h-3.5 text-blue-500" />
+                  <span className="hidden sm:inline">App Studio</span>
                 </button>
               </div>
 
@@ -2056,6 +2244,131 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
         </div>
       )}
+
+      {/* AI Studio Get SDK Code Modal */}
+      {showGetCodeModal && (() => {
+        const samplePrompt =
+          input.trim() ||
+          [...thread.messages].reverse().find((m) => m.role === 'user')?.content ||
+          'Hello! Explain how quantum tunneling works.';
+        const modelName = activeProvider?.model || 'gemini-helium';
+        const sysPrompt = activeAgent.systemInstruction.replace(/`/g, '\\`');
+
+        const snippets: Record<'typescript' | 'python' | 'curl', string> = {
+          typescript: `import { GoogleGenAI } from '@google/genai';
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+
+const interaction = await ai.interactions.create({
+  model: ${JSON.stringify(modelName)},
+  system_instruction: ${JSON.stringify(activeAgent.systemInstruction)},
+  input: ${JSON.stringify(samplePrompt)},
+  generation_config: {
+    thinking_level: ${JSON.stringify(effectiveThinking)},${
+      thread.responseFormat === 'json' ? "\n    response_mime_type: 'application/json'," : ''
+    }
+  },${webSearchEnabled ? "\n  tools: [{ type: 'google_search' }]," : ''}
+  store: false,
+});
+
+console.log(interaction.outputs);`,
+          python: `from google import genai
+
+client = genai.Client()
+
+response = client.models.generate_content(
+    model=${JSON.stringify(modelName)},
+    contents=${JSON.stringify(samplePrompt)},
+    config={
+        "system_instruction": ${JSON.stringify(activeAgent.systemInstruction)},
+        "temperature": ${effectiveTemperature},${
+          thread.responseFormat === 'json' ? '\n        "response_mime_type": "application/json",' : ''
+        }
+    },
+)
+
+print(response.text)`,
+          curl: `curl -X POST "https://generativelanguage.googleapis.com/v1beta/interactions" \\
+  -H "Content-Type: application/json" \\
+  -H "x-goog-api-key: $GEMINI_API_KEY" \\
+  -d '${JSON.stringify(
+    {
+      model: modelName,
+      system_instruction: sysPrompt.slice(0, 180),
+      input: samplePrompt,
+      generation_config: { thinking_level: effectiveThinking },
+    },
+    null,
+    2
+  )}'`,
+        };
+
+        const codeValue = snippets[sdkLang];
+        return (
+          <div
+            onClick={() => setShowGetCodeModal(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111622] shadow-2xl overflow-hidden"
+            >
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Get SDK Code
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Run your current prompt, model, and system instruction from code.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGetCodeModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-lg">
+                  {(['typescript', 'python', 'curl'] as const).map((lang) => (
+                    <button
+                      key={lang}
+                      type="button"
+                      onClick={() => setSdkLang(lang)}
+                      className={`px-3 py-1 text-xs font-medium rounded-md capitalize cursor-pointer ${
+                        sdkLang === lang
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {lang === 'curl' ? 'cURL' : lang}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(codeValue);
+                    setCopiedSdk(true);
+                    setTimeout(() => setCopiedSdk(false), 1500);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                >
+                  {copiedSdk ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedSdk ? 'Copied' : 'Copy Code'}
+                </button>
+              </div>
+
+              <pre className="p-5 bg-slate-950 text-slate-100 font-mono text-xs overflow-x-auto max-h-[55vh] leading-relaxed">
+                <code>{codeValue}</code>
+              </pre>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

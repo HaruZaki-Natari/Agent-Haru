@@ -10,8 +10,16 @@ import {
   PluginDefinition,
   ProviderConfig,
 } from './src/types.js';
+import { resolveToolApproval } from './server/approvals.js';
 import { callMcpTool, connectMcpServer } from './server/mcp.js';
 import { benchmarkProvider, executeAgentStream } from './server/providers.js';
+import {
+  callWorkstationBridge,
+  clearFinishedRemoteTasks,
+  listRemoteTasks,
+  spawnBackgroundRemoteTask,
+  stopRemoteTask,
+} from './server/remote.js';
 import { buildUnifiedToolList, executeGithubAction, executeUnifiedTool } from './server/tools.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -162,6 +170,77 @@ async function startServer() {
         return;
       }
       const data = await executeGithubAction(action, params || {}, config);
+      res.json({ ok: true, data });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/agent/approve', (req: Request, res: Response) => {
+    const { runId, callId, approved, note } = req.body as {
+      runId?: string;
+      callId?: string;
+      approved?: boolean;
+      note?: string;
+    };
+    if (!runId || !callId) {
+      res.status(400).json({ ok: false, error: 'runId and callId are required.' });
+      return;
+    }
+    const resolved = resolveToolApproval(runId, callId, {
+      approved: Boolean(approved),
+      note: typeof note === 'string' ? note : undefined,
+    });
+    res.json({ ok: resolved });
+  });
+
+  app.get('/api/remote/tasks', (_req: Request, res: Response) => {
+    res.json({ ok: true, tasks: listRemoteTasks() });
+  });
+
+  app.post('/api/remote/tasks', async (req: Request, res: Response) => {
+    try {
+      const { title, environment, payload } = req.body as {
+        title?: string;
+        environment?: 'cloud' | 'workstation';
+        payload?: AgentRunRequest;
+      };
+      if (!payload || !payload.provider || !Array.isArray(payload.messages)) {
+        res.status(400).json({ ok: false, error: 'Valid AgentRunRequest payload is required.' });
+        return;
+      }
+      const task = await spawnBackgroundRemoteTask(
+        title || 'Remote Agent Task',
+        environment || 'cloud',
+        payload,
+        executeAgentStream
+      );
+      res.json({ ok: true, task });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/remote/tasks/:id/stop', (req: Request, res: Response) => {
+    const ok = stopRemoteTask(String(req.params.id || ''));
+    res.json({ ok });
+  });
+
+  app.delete('/api/remote/tasks/completed', (_req: Request, res: Response) => {
+    clearFinishedRemoteTasks();
+    res.json({ ok: true, tasks: listRemoteTasks() });
+  });
+
+  app.post('/api/remote/bridge/test', async (req: Request, res: Response) => {
+    try {
+      const config = req.body?.config;
+      const data = await callWorkstationBridge(config, 'status', {});
       res.json({ ok: true, data });
     } catch (err) {
       res.status(400).json({

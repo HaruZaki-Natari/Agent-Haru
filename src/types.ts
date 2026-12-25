@@ -185,6 +185,7 @@ export interface ChatThread {
   webSearchEnabled?: boolean;
   urlContextEnabled?: boolean;
   temperature?: number;
+  responseFormat?: 'text' | 'json';
   pinnedFacts?: string[];
   pinned?: boolean;
   createdAt: string;
@@ -218,6 +219,38 @@ export interface WorkflowDefinition {
   createdAt: string;
 }
 
+export interface RemoteWorkstationConfig {
+  enabled: boolean;
+  name: string;
+  bridgeUrl: string;
+  token?: string;
+  lastStatus?: 'connected' | 'disconnected' | 'error';
+  lastCheckedAt?: string;
+  lastError?: string;
+}
+
+export interface RemoteTaskItem {
+  id: string;
+  runId: string;
+  title: string;
+  environment: 'cloud' | 'workstation';
+  agentName: string;
+  model: string;
+  status: 'running' | 'waiting_approval' | 'completed' | 'failed' | 'stopped';
+  output: string;
+  thought?: string;
+  toolTraces: ToolExecutionTrace[];
+  pendingApproval?: {
+    runId: string;
+    callId: string;
+    toolName: string;
+    args: Record<string, unknown>;
+  };
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AgentRunRequest {
   messages: Array<{
     role: 'user' | 'assistant';
@@ -236,11 +269,35 @@ export interface AgentRunRequest {
     title: string;
     chunks: string[];
   }>;
+  remoteWorkstation?: RemoteWorkstationConfig;
   chatOptions?: {
     thinkingLevel?: ThinkingLevel;
     webSearchEnabled?: boolean;
     urlContextEnabled?: boolean;
     temperature?: number;
+    maxTokens?: number;
+    responseFormat?: 'text' | 'json';
     pinnedFacts?: string[];
+    requireApproval?: boolean;
   };
+}
+
+export interface AppStudioFile {
+  path: string;
+  language: string;
+  content: string;
+}
+
+export interface AppStudioProject {
+  id: string;
+  name: string;
+  description: string;
+  files: AppStudioFile[];
+  history: Array<{
+    id: string;
+    prompt: string;
+    summary: string;
+    createdAt: string;
+  }>;
+  updatedAt: string;
 }

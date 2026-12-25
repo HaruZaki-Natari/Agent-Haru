@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AppWindow,
   BookOpen,
   Bot,
   Cpu,
@@ -10,6 +11,7 @@ import {
   Pin,
   Plug,
   Plus,
+  Radio,
   Rocket,
   Search,
   Trash2,
@@ -17,6 +19,8 @@ import {
 import { AgentProfile, ChatThread } from '../types';
 
 export type SettingsPanelType =
+  | 'studio'
+  | 'remote'
   | 'workflows'
   | 'knowledge'
   | 'providers'
@@ -249,6 +253,8 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
         <div className="p-2.5 border-t border-slate-200 dark:border-slate-800/80 space-y-0.5">
           {(
             [
+              ['studio', 'App Studio (Live Play)', AppWindow],
+              ['remote', 'Remote Mission Control', Radio],
               ['workflows', 'Multi-Step Workflows', GitMerge],
               ['knowledge', 'Knowledge Base (RAG)', BookOpen],
               ['providers', 'Providers & API Keys', Cpu],

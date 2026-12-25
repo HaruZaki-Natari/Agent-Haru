@@ -4,8 +4,10 @@ import {
   GithubWorkspaceConfig,
   McpServerConfig,
   PluginDefinition,
+  RemoteWorkstationConfig,
 } from '../src/types.js';
 import { callMcpTool } from './mcp.js';
+import { callWorkstationBridge } from './remote.js';
 import { assertSafeExternalUrl, parseGithubRepoSlug } from './security.js';
 
 export interface UnifiedToolSpec {
@@ -16,14 +18,17 @@ export interface UnifiedToolSpec {
     properties: Record<string, unknown>;
     required?: string[];
   };
-  source: 'builtin' | 'webhook' | 'javascript' | 'mcp' | 'github';
+  source: 'builtin' | 'webhook' | 'javascript' | 'mcp' | 'github' | 'remote';
   plugin?: PluginDefinition;
   mcpServer?: McpServerConfig;
   mcpToolName?: string;
 }
 
 export interface ToolRuntimeContext {
+  runId?: string;
+  requireApproval?: boolean;
   github?: GithubWorkspaceConfig;
+  remoteWorkstation?: RemoteWorkstationConfig;
   kvMemory?: Record<string, string>;
   onMemoryChange?: (memory: Record<string, string>) => void;
   knowledgeDocs?: Array<{
@@ -527,7 +532,8 @@ export function buildUnifiedToolList(
   mcpServers: McpServerConfig[],
   enabledPluginIds: string[],
   enabledMcpIds: string[],
-  github?: GithubWorkspaceConfig
+  github?: GithubWorkspaceConfig,
+  remoteWorkstation?: RemoteWorkstationConfig
 ): UnifiedToolSpec[] {
   const specs: UnifiedToolSpec[] = [];
   const enabledPluginSet = new Set(enabledPluginIds);
@@ -564,6 +570,38 @@ export function buildUnifiedToolList(
           required: ['action'],
         },
         source: 'github',
+      }
+    );
+  }
+
+  if (remoteWorkstation?.enabled && remoteWorkstation.bridgeUrl?.trim()) {
+    specs.push(
+      {
+        name: 'remote_exec',
+        description: `Execute a shell command on the user's paired remote workstation (${remoteWorkstation.name}).`,
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: 'Terminal command to run on the paired workstation.' },
+            cwd: { type: 'string', description: 'Optional relative working directory.' },
+          },
+          required: ['command'],
+        },
+        source: 'remote',
+      },
+      {
+        name: 'remote_files',
+        description: `List, read, or write files on the user's paired remote workstation (${remoteWorkstation.name}).`,
+        parameters: {
+          type: 'object',
+          properties: {
+            operation: { type: 'string', description: 'Operation', enum: ['list', 'read', 'write'] },
+            path: { type: 'string', description: 'Relative file or directory path' },
+            content: { type: 'string', description: 'File text content (for write operation)' },
+          },
+          required: ['operation'],
+        },
+        source: 'remote',
       }
     );
   }
@@ -609,6 +647,26 @@ export async function executeUnifiedTool(
 
   if (spec.source === 'github') {
     return executeGithubAction(String(args.action || 'repo_info'), args, ctx.github);
+  }
+
+  if (spec.source === 'remote') {
+    if (spec.name === 'remote_exec') {
+      return callWorkstationBridge(ctx.remoteWorkstation, 'exec', {
+        command: String(args.command || ''),
+        cwd: args.cwd ? String(args.cwd) : undefined,
+      });
+    }
+    const op = String(args.operation || 'list');
+    const actionMap = {
+      list: 'list_files',
+      read: 'read_file',
+      write: 'write_file',
+    } as const;
+    const bridgeAction = actionMap[op as keyof typeof actionMap] || 'list_files';
+    return callWorkstationBridge(ctx.remoteWorkstation, bridgeAction, {
+      path: String(args.path || ''),
+      content: args.content !== undefined ? String(args.content) : undefined,
+    });
   }
 
   if (spec.source === 'mcp' && spec.mcpServer && spec.mcpToolName) {

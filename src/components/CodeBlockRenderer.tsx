@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
+  AppWindow,
   Check,
   Copy,
   Download,
@@ -10,6 +11,10 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
+
+export const CodeStudioContext = createContext<
+  ((code: string, lang: string) => void) | null
+>(null);
 
 interface CodeBlockRendererProps {
   className?: string;
@@ -44,6 +49,7 @@ export const CodeBlockRenderer: React.FC<CodeBlockRendererProps> = ({
   const [showTable, setShowTable] = useState(false);
   const [sandboxOut, setSandboxOut] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const openInStudio = useContext(CodeStudioContext);
 
   const csvRows = useMemo(
     () => (lang === 'csv' ? parseCsvRows(codeText) : null),
@@ -143,6 +149,17 @@ export const CodeBlockRenderer: React.FC<CodeBlockRendererProps> = ({
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Canvas</span>
                 </button>
+                {openInStudio && (
+                  <button
+                    type="button"
+                    onClick={() => openInStudio(codeText, lang || 'html')}
+                    title="Open & iterate in App Studio"
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-emerald-400 hover:bg-slate-800 cursor-pointer"
+                  >
+                    <AppWindow className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">App Studio</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleDownloadArtifact}
@@ -223,6 +240,25 @@ export const CodeBlockRenderer: React.FC<CodeBlockRendererProps> = ({
               </tbody>
             </table>
           </div>
+        ) : lang === 'diff' || lang === 'patch' ? (
+          <pre className="p-3.5 overflow-x-auto text-xs font-mono leading-relaxed">
+            {codeText.split('\n').map((line, idx) => {
+              const cls = line.startsWith('+++') || line.startsWith('---')
+                ? 'text-slate-400 font-semibold'
+                : line.startsWith('+')
+                  ? 'bg-emerald-500/15 text-emerald-300 block px-1'
+                  : line.startsWith('-')
+                    ? 'bg-red-500/15 text-red-300 block px-1'
+                    : line.startsWith('@@')
+                      ? 'text-sky-400 block'
+                      : 'text-slate-200 block';
+              return (
+                <span key={idx} className={cls}>
+                  {line}
+                </span>
+              );
+            })}
+          </pre>
         ) : (
           <pre className="p-3.5 overflow-x-auto text-xs font-mono text-slate-100 leading-relaxed">
             <code>{codeText}</code>

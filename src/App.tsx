@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, PanelLeftOpen } from 'lucide-react';
+import { AppBuilderView } from './components/AppBuilderView';
 import { ChatSidebar, SettingsPanelType } from './components/ChatSidebar';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { CommandPalette } from './components/CommandPalette';
@@ -9,7 +10,9 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PluginsMcpView } from './components/PluginsMcpView';
 import { ProvidersView } from './components/ProvidersView';
 import { ReleaseView } from './components/ReleaseView';
+import { RemoteControlView } from './components/RemoteControlView';
 import { WorkflowsView } from './components/WorkflowsView';
+import { STARTER_APP_PROJECTS } from './data/appTemplates';
 import {
   DEFAULT_AGENTS,
   DEFAULT_GITHUB_CONFIG,
@@ -20,12 +23,14 @@ import {
 } from './data/defaults';
 import {
   AgentProfile,
+  AppStudioProject,
   ChatThread,
   GithubWorkspaceConfig,
   KnowledgeDoc,
   McpServerConfig,
   PluginDefinition,
   ProviderConfig,
+  RemoteWorkstationConfig,
   WorkflowDefinition,
 } from './types';
 
@@ -113,6 +118,21 @@ export function App() {
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>(() =>
     loadStored('haru_workflows_v1', DEFAULT_WORKFLOWS)
   );
+  const [remoteWorkstation, setRemoteWorkstation] = useState<RemoteWorkstationConfig>(() =>
+    loadStored('haru_remote_workstation_v1', {
+      enabled: false,
+      name: 'My Workstation',
+      bridgeUrl: '',
+      token: '',
+    })
+  );
+  const [appProjects, setAppProjects] = useState<AppStudioProject[]>(() => {
+    const saved = loadStored<AppStudioProject[]>('haru_app_projects_v1', []);
+    return saved.length > 0 ? saved : STARTER_APP_PROJECTS;
+  });
+  const [activeAppProjectId, setActiveAppProjectId] = useState<string>(() =>
+    loadStored('haru_active_app_id_v1', STARTER_APP_PROJECTS[0].id)
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -169,6 +189,21 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('haru_workflows_v1', JSON.stringify(workflows));
   }, [workflows]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      'haru_remote_workstation_v1',
+      JSON.stringify(remoteWorkstation)
+    );
+  }, [remoteWorkstation]);
+
+  useEffect(() => {
+    localStorage.setItem('haru_app_projects_v1', JSON.stringify(appProjects));
+  }, [appProjects]);
+
+  useEffect(() => {
+    localStorage.setItem('haru_active_app_id_v1', JSON.stringify(activeAppProjectId));
+  }, [activeAppProjectId]);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || threads[0];
   const activeAgent = agents.find((a) => a.id === activeThread.agentId) || agents[0];
@@ -245,6 +280,38 @@ export function App() {
     setSettingsPanel(null);
   };
 
+  const handleOpenCodeInAppStudio = (code: string, lang: string) => {
+    const id = `app_${Date.now()}`;
+    const htmlContent =
+      lang === 'svg'
+        ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0f172a;">${code}</body></html>`
+        : code;
+    const project: AppStudioProject = {
+      id,
+      name: `Chat App ${appProjects.length + 1}`,
+      description: 'Imported from chat artifact code block.',
+      updatedAt: new Date().toISOString(),
+      history: [
+        {
+          id: `hist_${Date.now()}`,
+          prompt: 'Imported from Chat conversation',
+          summary: 'Loaded HTML artifact into App Studio.',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      files: [
+        {
+          path: 'index.html',
+          language: 'html',
+          content: htmlContent,
+        },
+      ],
+    };
+    setAppProjects((prev) => [project, ...prev]);
+    setActiveAppProjectId(id);
+    setSettingsPanel('studio');
+  };
+
   return (
     <div className="h-screen w-full flex overflow-hidden bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100">
       <ChatSidebar
@@ -295,10 +362,12 @@ export function App() {
             kvMemory={kvMemory}
             onSaveKvMemory={setKvMemory}
             knowledgeDocs={knowledgeDocs}
+            remoteWorkstation={remoteWorkstation}
             darkMode={darkMode}
             onToggleDarkMode={() => setDarkMode((d) => !d)}
             onOpenSettingsPanel={setSettingsPanel}
             onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            onOpenInAppStudio={handleOpenCodeInAppStudio}
           />
         ) : (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -323,6 +392,33 @@ export function App() {
                 </button>
               </div>
             </div>
+
+            {settingsPanel === 'studio' && (
+              <AppBuilderView
+                projects={appProjects}
+                activeProjectId={activeAppProjectId}
+                onSelectProject={setActiveAppProjectId}
+                onSaveProjects={setAppProjects}
+                providers={providers}
+                agents={agents}
+                onSendAppToChat={handleSendWorkflowResultToChat}
+              />
+            )}
+
+            {settingsPanel === 'remote' && (
+              <RemoteControlView
+                workstation={remoteWorkstation}
+                onSaveWorkstation={setRemoteWorkstation}
+                agents={agents}
+                providers={providers}
+                plugins={plugins}
+                mcpServers={mcpServers}
+                github={github}
+                kvMemory={kvMemory}
+                knowledgeDocs={knowledgeDocs}
+                onOpenResultInChat={handleSendWorkflowResultToChat}
+              />
+            )}
 
             {settingsPanel === 'workflows' && (
               <WorkflowsView

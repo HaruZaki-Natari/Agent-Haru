@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import {
   AgentRunRequest,
@@ -6,6 +7,7 @@ import {
   ProviderConfig,
   ThinkingLevel,
 } from '../src/types.js';
+import { waitForToolApproval } from './approvals.js';
 import { prepareLongContextMessages } from './memory.js';
 import { assertSafeExternalUrl } from './security.js';
 import {
@@ -147,6 +149,16 @@ function buildAnthropicMessageContent(text: string, attachments?: ChatAttachment
   return blocks.length > 0 ? blocks : text;
 }
 
+function requiresHumanApproval(toolName: string, args: Record<string, unknown>, toolSpecs: UnifiedToolSpec[]): boolean {
+  if (toolName === 'remote_exec' || toolName === 'code_sandbox') return true;
+  if (toolName === 'remote_files' && String(args.operation || '') === 'write') return true;
+  if (toolName === 'http_request' && String(args.method || 'GET').toUpperCase() !== 'GET') return true;
+  if (toolName === 'github_repo_inspect' && String(args.action || '') === 'create_issue') return true;
+  const spec = toolSpecs.find((t) => t.name === toolName);
+  if (spec?.source === 'webhook' || spec?.source === 'javascript' || spec?.source === 'mcp') return true;
+  return false;
+}
+
 async function runToolCalls(
   calls: NormalizedToolCall[],
   toolSpecs: UnifiedToolSpec[],
@@ -159,6 +171,41 @@ async function runToolCalls(
     if (abortSignal?.aborted) {
       throw new Error('Aborted');
     }
+
+    if (
+      ctx.requireApproval &&
+      ctx.runId &&
+      requiresHumanApproval(call.name, call.arguments, toolSpecs)
+    ) {
+      emit('approval_required', {
+        runId: ctx.runId,
+        callId: call.id,
+        toolName: call.name,
+        args: call.arguments,
+      });
+      const decision = await waitForToolApproval(
+        ctx.runId,
+        call.id,
+        call.name,
+        call.arguments,
+        abortSignal
+      );
+      if (!decision.approved) {
+        const rejectedObj = {
+          rejected: true,
+          reason: decision.note || 'Action declined by user.',
+        };
+        emit('tool_result', {
+          id: call.id,
+          name: call.name,
+          result: rejectedObj,
+          ok: false,
+          durationMs: 0,
+        });
+        return { call, result: rejectedObj, ok: false, durationMs: 0 };
+      }
+    }
+
     const t0 = Date.now();
     emit('tool_start', { id: call.id, name: call.name, args: call.arguments });
     try {
@@ -175,7 +222,7 @@ async function runToolCalls(
     }
   };
 
-  if (parallel && calls.length > 1) {
+  if (parallel && calls.length > 1 && !ctx.requireApproval) {
     return Promise.all(calls.map(runOne));
   }
   const out = [];
@@ -243,8 +290,15 @@ async function runGeminiAgent(
     if (tools.length > 0) {
       reqPayload.tools = tools;
     }
-    if (thinkingLevel) {
-      reqPayload.generation_config = { thinking_level: thinkingLevel };
+    const genConfig: Record<string, unknown> = {};
+    if (thinkingLevel) genConfig.thinking_level = thinkingLevel;
+    if (req.chatOptions?.responseFormat === 'json') {
+      genConfig.response_mime_type = 'application/json';
+    }
+    const effectiveMaxTokens = req.chatOptions?.maxTokens ?? provider.maxTokens;
+    if (effectiveMaxTokens) genConfig.max_output_tokens = effectiveMaxTokens;
+    if (Object.keys(genConfig).length > 0) {
+      reqPayload.generation_config = genConfig;
     }
 
     const stream = await (ai.interactions.create as (p: unknown) => Promise<AsyncIterable<Record<string, unknown>>>)(
@@ -409,7 +463,11 @@ async function runOpenAiCompatibleAgent(
       stream: true,
     };
     if (effectiveTemp !== undefined) body.temperature = effectiveTemp;
-    if (provider.maxTokens) body.max_tokens = provider.maxTokens;
+    const effectiveMaxTokens = req.chatOptions?.maxTokens ?? provider.maxTokens;
+    if (effectiveMaxTokens) body.max_tokens = effectiveMaxTokens;
+    if (req.chatOptions?.responseFormat === 'json') {
+      body.response_format = { type: 'json_object' };
+    }
     if (tools.length > 0) body.tools = tools;
 
     const controller = new AbortController();
@@ -804,16 +862,21 @@ export async function executeAgentStream(
   emit: SseEmitter,
   abortSignal?: AbortSignal
 ) {
+  const runId = crypto.randomUUID();
   const toolSpecs = buildUnifiedToolList(
     req.plugins,
     req.mcpServers,
     req.agent.enabledPluginIds,
     req.agent.enabledMcpIds,
-    req.github
+    req.github,
+    req.remoteWorkstation
   );
 
   const ctx: ToolRuntimeContext = {
+    runId,
+    requireApproval: Boolean(req.chatOptions?.requireApproval),
     github: req.github,
+    remoteWorkstation: req.remoteWorkstation,
     kvMemory: { ...(req.kvMemory || {}) },
     knowledgeDocs: req.knowledgeDocs || [],
     onMemoryChange: (updatedMemory) => {
@@ -834,9 +897,17 @@ export async function executeAgentStream(
     req.knowledgeDocs && req.knowledgeDocs.length > 0
       ? `\n\n[Active Knowledge Base: ${req.knowledgeDocs.length} document(s) loaded (${req.knowledgeDocs.map((d) => d.title).join(', ')}). Use knowledge_search whenever relevant.]`
       : '';
+  const remoteHint =
+    req.remoteWorkstation?.enabled && req.remoteWorkstation.bridgeUrl?.trim()
+      ? `\n\n[Remote Workstation Connected: ${req.remoteWorkstation.name}. You can inspect/edit files via remote_files or run terminal commands via remote_exec.]`
+      : '';
+  const jsonHint =
+    req.chatOptions?.responseFormat === 'json'
+      ? '\n\n[Structured JSON Mode Active: Respond ONLY with valid, strictly formatted JSON matching the user request. No markdown fences or commentary.]'
+      : '';
   const fullSystemInstruction = prepared.memorySystemBlock
-    ? `${baseInstruction}${kbHint}\n\n${prepared.memorySystemBlock}`
-    : `${baseInstruction}${kbHint}`;
+    ? `${baseInstruction}${kbHint}${remoteHint}${jsonHint}\n\n${prepared.memorySystemBlock}`
+    : `${baseInstruction}${kbHint}${remoteHint}${jsonHint}`;
 
   let emittedAnyText = false;
   const wrappedEmit: SseEmitter = (event, data) => {
@@ -846,6 +917,7 @@ export async function executeAgentStream(
 
   const runWithProvider = async (provider: ProviderConfig) => {
     wrappedEmit('meta', {
+      runId,
       providerName: provider.name,
       model: provider.model,
       toolsAvailable: toolSpecs.length,
