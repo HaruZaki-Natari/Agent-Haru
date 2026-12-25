@@ -1,0 +1,162 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (without v prefix)'
+        required: true
+        default: '0.1.0'
+      app_url:
+        description: 'Live Agent Haru server URL wrapped by the Android APK'
+        required: false
+        default: 'https://ais-pre-kbkvfhv6p2zu233pyr5ifa-559030114855.asia-northeast1.run.app'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Resolve version and live app URL
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+          else
+            VERSION="0.1.0"
+          fi
+          TAG="v${VERSION}"
+          APP_URL="${{ github.event.inputs.app_url || vars.APP_URL || 'https://ais-pre-kbkvfhv6p2zu233pyr5ifa-559030114855.asia-northeast1.run.app' }}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "app_url=${APP_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Build web assets
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Create Capacitor Android project
+        shell: bash
+        run: |
+          mkdir -p android-wrapper/www
+          cp -r dist/* android-wrapper/www/
+
+          cat > android-wrapper/package.json <<'EOF'
+          {
+            "name": "agent-haru-android",
+            "version": "${{ steps.meta.outputs.version }}",
+            "private": true,
+            "dependencies": {
+              "@capacitor/android": "^7.0.0",
+              "@capacitor/core": "^7.0.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^7.0.0"
+            }
+          }
+          EOF
+
+          cat > android-wrapper/capacitor.config.json <<EOF
+          {
+            "appId": "com.haruzaki.agentharu",
+            "appName": "Agent Haru",
+            "webDir": "www",
+            "server": {
+              "url": "${{ steps.meta.outputs.app_url }}",
+              "cleartext": false
+            },
+            "android": {
+              "allowMixedContent": false
+            }
+          }
+          EOF
+
+          cd android-wrapper
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Configure Android manifest, icons & version
+        shell: bash
+        run: |
+          GRADLE_FILE="android-wrapper/android/app/build.gradle"
+          sed -i 's/versionName ".*"/versionName "${{ steps.meta.outputs.version }}"/' "$GRADLE_FILE"
+
+          MANIFEST="android-wrapper/android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.RECORD_AUDIO" "$MANIFEST"; then
+            sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>/' "$MANIFEST"
+          fi
+
+          if [ -f "public/pwa-512x512.png" ]; then
+            for dir in android-wrapper/android/app/src/main/res/mipmap-*; do
+              if [ -d "$dir" ]; then
+                cp public/pwa-512x512.png "$dir/ic_launcher.png"
+                cp public/pwa-512x512.png "$dir/ic_launcher_round.png"
+              fi
+            done
+          fi
+
+      - name: Build installable Android APK
+        shell: bash
+        run: |
+          cd android-wrapper/android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          mkdir -p ../../release-artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk "../../release-artifacts/Agent-Haru-v${{ steps.meta.outputs.version }}.apk"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Agent-Haru-v${{ steps.meta.outputs.version }}-apk
+          path: release-artifacts/Agent-Haru-v${{ steps.meta.outputs.version }}.apk
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Agent Haru ${{ steps.meta.outputs.tag }}
+          body: |
+            ## Agent Haru ${{ steps.meta.outputs.tag }} (Android APK)
+
+            - **Installable APK**: `Agent-Haru-v${{ steps.meta.outputs.version }}.apk` (debug-signed for immediate Android installation)
+            - **Backend URL**: `${{ steps.meta.outputs.app_url }}`
+            - **Included Features**: Multi-provider AI routing, parallel tool execution, MCP Streamable HTTP connectors, GitHub repository workspace, multimodal attachments, thinking depth controls, and long-chat memory.
+          files: release-artifacts/Agent-Haru-v${{ steps.meta.outputs.version }}.apk
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

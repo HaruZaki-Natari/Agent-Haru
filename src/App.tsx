@@ -209,6 +209,7 @@ export function App() {
             }
             agents={agents}
             onSaveAgent={handleSaveAgent}
+            onCreateAgent={handleCreateAgent}
             providers={providers}
             plugins={plugins}
             mcpServers={mcpServers}

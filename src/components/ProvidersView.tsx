@@ -333,6 +333,7 @@ export const ProvidersView: React.FC<ProvidersViewProps> = ({
                       <option value="low">low</option>
                       <option value="medium">medium</option>
                       <option value="high">high</option>
+                      <option value="xhigh">xhigh (Max)</option>
                     </select>
                   </div>
                 )}

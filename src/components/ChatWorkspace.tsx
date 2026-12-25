@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   Bot,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,27 +11,37 @@ import {
   Columns2,
   Copy,
   Cpu,
+  Download,
   ExternalLink,
   FileText,
   Film,
+  Flame,
   GitBranch,
+  Globe,
   Image as ImageIcon,
+  Link2,
   Loader2,
   Mic,
   Moon,
   PanelLeftOpen,
   Paperclip,
+  Pencil,
+  Pin,
+  Plus,
   RotateCcw,
   Send,
+  Slash,
   SlidersHorizontal,
   Square,
   Sun,
+  Trash2,
   Volume2,
   Wrench,
   X,
   XCircle,
   Zap,
 } from 'lucide-react';
+import { SLASH_COMMANDS, SYSTEM_PROMPT_PRESETS } from '../data/prompts';
 import {
   AgentProfile,
   ChatAttachment,
@@ -43,10 +54,12 @@ import {
   PluginDefinition,
   ProviderConfig,
   RunMetrics,
+  ThinkingLevel,
   ToolExecutionTrace,
 } from '../types';
 import { fileToChatAttachment, formatBytes } from '../utils/attachments';
 import { CodeBlockRenderer } from './CodeBlockRenderer';
+import { CustomDropdown, DropdownOption } from './CustomDropdown';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface ChatWorkspaceProps {
@@ -56,6 +69,7 @@ interface ChatWorkspaceProps {
   onUpdateThread: (updater: (t: ChatThread) => ChatThread) => void;
   agents: AgentProfile[];
   onSaveAgent: (agent: AgentProfile) => void;
+  onCreateAgent: () => void;
   providers: ProviderConfig[];
   plugins: PluginDefinition[];
   mcpServers: McpServerConfig[];
@@ -73,16 +87,58 @@ const QUICK_STARTERS = [
   },
   {
     title: 'Build Live UI Artifact',
-    prompt: 'Create a single-file interactive HTML + CSS + JS pomodoro timer widget with clean modern design.',
+    prompt:
+      'Create a single-file interactive HTML + CSS + JS pomodoro timer widget with clean modern design.',
   },
   {
     title: 'Inspect GitHub Repo',
-    prompt: 'Inspect HaruZaki-Natari/Agent-Haru repository files and recent commits on GitHub.',
+    prompt:
+      'Inspect HaruZaki-Natari/Agent-Haru repository files and recent commits on GitHub.',
   },
   {
     title: 'Run Code Sandbox',
-    prompt: 'Write and execute a JavaScript benchmark in code_sandbox to compute prime numbers under 500.',
+    prompt:
+      'Write and execute a JavaScript benchmark in code_sandbox to compute prime numbers under 500.',
   },
+];
+
+const THINKING_OPTIONS: DropdownOption[] = [
+  {
+    value: 'minimal',
+    label: 'Minimal',
+    sublabel: 'Instant latency · minimal thinking',
+    icon: <Zap className="w-3.5 h-3.5 text-amber-500" />,
+  },
+  {
+    value: 'low',
+    label: 'Low',
+    sublabel: 'Fast light reasoning',
+    icon: <Brain className="w-3.5 h-3.5 text-sky-500" />,
+  },
+  {
+    value: 'medium',
+    label: 'Medium',
+    sublabel: 'Balanced depth & speed',
+    icon: <Brain className="w-3.5 h-3.5 text-blue-500" />,
+  },
+  {
+    value: 'high',
+    label: 'High',
+    sublabel: 'Deep multi-step reasoning',
+    icon: <Brain className="w-3.5 h-3.5 text-indigo-500" />,
+  },
+  {
+    value: 'xhigh',
+    label: 'Max (xHigh)',
+    sublabel: 'Maximum reasoning depth',
+    icon: <Flame className="w-3.5 h-3.5 text-rose-500" />,
+  },
+];
+
+const STYLE_OPTIONS: DropdownOption[] = [
+  { value: '0.1', label: 'Precise (0.1)', sublabel: 'Deterministic & factual' },
+  { value: '0.5', label: 'Balanced (0.5)', sublabel: 'Natural & structured' },
+  { value: '0.9', label: 'Creative (0.9)', sublabel: 'Expressive & exploratory' },
 ];
 
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
@@ -92,6 +148,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onUpdateThread,
   agents,
   onSaveAgent,
+  onCreateAgent,
   providers,
   plugins,
   mcpServers,
@@ -109,6 +166,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     ? providers.find((p) => p.id === activeProvider.fallbackProviderId)
     : undefined;
 
+  const effectiveThinking: ThinkingLevel =
+    thread.thinkingLevel ||
+    activeProvider?.thinkingLevel ||
+    (activeAgent.turboMode ? 'minimal' : 'medium');
+  const webSearchEnabled =
+    thread.webSearchEnabled ?? Boolean(activeProvider?.enableGoogleSearch);
+  const urlContextEnabled =
+    thread.urlContextEnabled ?? Boolean(activeProvider?.enableUrlContext);
+  const effectiveTemperature =
+    thread.temperature ?? activeProvider?.temperature ?? 0.5;
+
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -122,7 +190,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
-  const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(
+    null
+  );
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState('');
+  const [newFactInput, setNewFactInput] = useState('');
+  const [showSlashMenu, setShowSlashMenu] = useState(false);
 
   // Voice recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -130,6 +204,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const recordedChunksRef = useRef<Blob[]>([]);
 
   const abortControllersRef = useRef<AbortController[]>([]);
+  const activeAssistantMsgIdRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -205,7 +280,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const streamSingleProvider = async (
-    historyForApi: Array<{ role: 'user' | 'assistant'; content: string; attachments?: ChatAttachment[] }>,
+    historyForApi: Array<{
+      role: 'user' | 'assistant';
+      content: string;
+      attachments?: ChatAttachment[];
+    }>,
     provider: ProviderConfig,
     controller: AbortController,
     onEvent: (event: string, data: Record<string, unknown>) => void
@@ -217,11 +296,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         messages: historyForApi,
         agent: activeAgent,
         provider,
-        fallbackProvider: provider.id === activeProvider.id ? fallbackProvider : undefined,
+        fallbackProvider:
+          provider.id === activeProvider.id ? fallbackProvider : undefined,
         plugins,
         mcpServers,
         github,
         kvMemory,
+        chatOptions: {
+          thinkingLevel: effectiveThinking,
+          webSearchEnabled,
+          urlContextEnabled,
+          temperature: effectiveTemperature,
+          pinnedFacts: thread.pinnedFacts || [],
+        },
       }),
       signal: controller.signal,
     });
@@ -263,6 +350,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const stopGeneration = () => {
     abortControllersRef.current.forEach((c) => c.abort());
     abortControllersRef.current = [];
+    const stoppedId = activeAssistantMsgIdRef.current;
+    if (stoppedId) {
+      onUpdateThread((t) => ({
+        ...t,
+        messages: t.messages.map((m) =>
+          m.id === stoppedId
+            ? {
+                ...m,
+                stopped: true,
+                toolTraces: m.toolTraces?.map((tr) =>
+                  tr.status === 'running' ? { ...tr, status: 'error' } : tr
+                ),
+                compareBranches: m.compareBranches?.map((b) => ({
+                  ...b,
+                  isStreaming: false,
+                })),
+              }
+            : m
+        ),
+      }));
+    }
     setIsStreaming(false);
   };
 
@@ -271,7 +379,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     attsToSend: ChatAttachment[],
     existingMessagesOverride?: ChatMessage[]
   ) => {
-    if ((!textToSend.trim() && attsToSend.length === 0) || isStreaming || !activeProvider) {
+    if (
+      (!textToSend.trim() && attsToSend.length === 0) ||
+      isStreaming ||
+      !activeProvider
+    ) {
       return;
     }
 
@@ -287,6 +399,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
 
     const assistantMsgId = `msg_${Date.now()}_a`;
+    activeAssistantMsgIdRef.current = assistantMsgId;
+
     const secondaryProvider =
       compareMode && compareProviderId && compareProviderId !== activeProvider.id
         ? providers.find((p) => p.id === compareProviderId)
@@ -346,6 +460,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setInput('');
       setAttachments([]);
     }
+    setShowSlashMenu(false);
     setIsStreaming(true);
 
     const historyForApi = [...baseMessages, userMsg].map((m) => ({
@@ -367,11 +482,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       const c2 = new AbortController();
       abortControllersRef.current = [c1, c2];
 
-      const runBranch = async (prov: ProviderConfig, idx: number, ctrl: AbortController) => {
+      const runBranch = async (
+        prov: ProviderConfig,
+        idx: number,
+        ctrl: AbortController
+      ) => {
         const patchBranch = (fn: (b: CompareBranch) => CompareBranch) => {
           patchAssistant((m) => ({
             ...m,
-            compareBranches: (m.compareBranches || []).map((b, i) => (i === idx ? fn(b) : b)),
+            compareBranches: (m.compareBranches || []).map((b, i) =>
+              i === idx ? fn(b) : b
+            ),
           }));
         };
         try {
@@ -379,7 +500,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             if (evName === 'text' && typeof payload.text === 'string') {
               patchBranch((b) => ({ ...b, content: b.content + payload.text }));
             } else if (evName === 'thought' && typeof payload.text === 'string') {
-              patchBranch((b) => ({ ...b, thought: (b.thought || '') + payload.text }));
+              patchBranch((b) => ({
+                ...b,
+                thought: (b.thought || '') + payload.text,
+              }));
             } else if (evName === 'tool_start') {
               const trace: ToolExecutionTrace = {
                 id: String(payload.id),
@@ -387,7 +511,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 args: (payload.args as Record<string, unknown>) || {},
                 status: 'running',
               };
-              patchBranch((b) => ({ ...b, toolTraces: [...(b.toolTraces || []), trace] }));
+              patchBranch((b) => ({
+                ...b,
+                toolTraces: [...(b.toolTraces || []), trace],
+              }));
             } else if (evName === 'tool_result') {
               patchBranch((b) => ({
                 ...b,
@@ -404,9 +531,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 ),
               }));
             } else if (evName === 'metrics') {
-              patchBranch((b) => ({ ...b, metrics: payload as unknown as RunMetrics }));
+              patchBranch((b) => ({
+                ...b,
+                metrics: payload as unknown as RunMetrics,
+              }));
             } else if (evName === 'error') {
-              patchBranch((b) => ({ ...b, error: String(payload.message || 'Error') }));
+              patchBranch((b) => ({
+                ...b,
+                error: String(payload.message || 'Error'),
+              }));
             }
           });
         } catch (err) {
@@ -426,50 +559,68 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         runBranch(secondaryProvider, 1, c2),
       ]);
       abortControllersRef.current = [];
+      activeAssistantMsgIdRef.current = null;
       setIsStreaming(false);
     } else {
       const c1 = new AbortController();
       abortControllersRef.current = [c1];
       try {
-        await streamSingleProvider(historyForApi, activeProvider, c1, (evName, payload) => {
-          if (evName === 'text' && typeof payload.text === 'string') {
-            patchAssistant((m) => ({ ...m, content: m.content + payload.text }));
-          } else if (evName === 'thought' && typeof payload.text === 'string') {
-            patchAssistant((m) => ({ ...m, thought: (m.thought || '') + payload.text }));
-          } else if (evName === 'tool_start') {
-            const trace: ToolExecutionTrace = {
-              id: String(payload.id),
-              name: String(payload.name),
-              args: (payload.args as Record<string, unknown>) || {},
-              status: 'running',
-            };
-            patchAssistant((m) => ({
-              ...m,
-              toolTraces: [...(m.toolTraces || []), trace],
-            }));
-          } else if (evName === 'tool_result') {
-            patchAssistant((m) => ({
-              ...m,
-              toolTraces: (m.toolTraces || []).map((tr) =>
-                tr.id === String(payload.id)
-                  ? {
-                      ...tr,
-                      result: payload.result,
-                      ok: Boolean(payload.ok),
-                      durationMs: Number(payload.durationMs || 0),
-                      status: payload.ok ? 'completed' : 'error',
-                    }
-                  : tr
-              ),
-            }));
-          } else if (evName === 'citations' && Array.isArray(payload.citations)) {
-            patchAssistant((m) => ({ ...m, citations: payload.citations as CitationItem[] }));
-          } else if (evName === 'metrics') {
-            patchAssistant((m) => ({ ...m, metrics: payload as unknown as RunMetrics }));
-          } else if (evName === 'error') {
-            patchAssistant((m) => ({ ...m, error: String(payload.message || 'Unknown error') }));
+        await streamSingleProvider(
+          historyForApi,
+          activeProvider,
+          c1,
+          (evName, payload) => {
+            if (evName === 'text' && typeof payload.text === 'string') {
+              patchAssistant((m) => ({ ...m, content: m.content + payload.text }));
+            } else if (evName === 'thought' && typeof payload.text === 'string') {
+              patchAssistant((m) => ({
+                ...m,
+                thought: (m.thought || '') + payload.text,
+              }));
+            } else if (evName === 'tool_start') {
+              const trace: ToolExecutionTrace = {
+                id: String(payload.id),
+                name: String(payload.name),
+                args: (payload.args as Record<string, unknown>) || {},
+                status: 'running',
+              };
+              patchAssistant((m) => ({
+                ...m,
+                toolTraces: [...(m.toolTraces || []), trace],
+              }));
+            } else if (evName === 'tool_result') {
+              patchAssistant((m) => ({
+                ...m,
+                toolTraces: (m.toolTraces || []).map((tr) =>
+                  tr.id === String(payload.id)
+                    ? {
+                        ...tr,
+                        result: payload.result,
+                        ok: Boolean(payload.ok),
+                        durationMs: Number(payload.durationMs || 0),
+                        status: payload.ok ? 'completed' : 'error',
+                      }
+                    : tr
+                ),
+              }));
+            } else if (evName === 'citations' && Array.isArray(payload.citations)) {
+              patchAssistant((m) => ({
+                ...m,
+                citations: payload.citations as CitationItem[],
+              }));
+            } else if (evName === 'metrics') {
+              patchAssistant((m) => ({
+                ...m,
+                metrics: payload as unknown as RunMetrics,
+              }));
+            } else if (evName === 'error') {
+              patchAssistant((m) => ({
+                ...m,
+                error: String(payload.message || 'Unknown error'),
+              }));
+            }
           }
-        });
+        );
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
           patchAssistant((m) => ({
@@ -479,6 +630,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       } finally {
         abortControllersRef.current = [];
+        activeAssistantMsgIdRef.current = null;
         setIsStreaming(false);
       }
     }
@@ -493,6 +645,51 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const idxOfUser = thread.messages.findIndex((m) => m.id === prevUser.id);
     const trimmed = thread.messages.slice(0, idxOfUser);
     runPrompt(prevUser.content, prevUser.attachments || [], trimmed);
+  };
+
+  const saveEditedUserMessage = (msgIdx: number, originalMsg: ChatMessage) => {
+    if (!editingContent.trim() || isStreaming) return;
+    const trimmed = thread.messages.slice(0, msgIdx);
+    setEditingMsgId(null);
+    runPrompt(editingContent, originalMsg.attachments || [], trimmed);
+  };
+
+  const deleteMessage = (msgId: string) => {
+    if (isStreaming) return;
+    onUpdateThread((t) => ({
+      ...t,
+      messages: t.messages.filter((m) => m.id !== msgId),
+    }));
+  };
+
+  const pinTextToMemory = (text: string) => {
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!clean) return;
+    onUpdateThread((t) => {
+      const existing = t.pinnedFacts || [];
+      if (existing.includes(clean)) return t;
+      return { ...t, pinnedFacts: [...existing, clean] };
+    });
+  };
+
+  const exportMarkdown = () => {
+    const lines = [
+      `# ${thread.title}`,
+      `Agent: ${activeAgent.name} | Model: ${activeProvider?.model}`,
+      '',
+    ];
+    for (const m of thread.messages) {
+      lines.push(`## ${m.role === 'user' ? 'User' : 'Assistant'}`);
+      if (m.content) lines.push(m.content);
+      lines.push('');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${thread.title.replace(/[^a-zA-Z0-9_-]/g, '_') || 'chat'}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const speakText = (msgId: string, text: string) => {
@@ -515,6 +712,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setCopiedMsgId(msgId);
     setTimeout(() => setCopiedMsgId(null), 1500);
   };
+
+  const agentOptions: DropdownOption[] = agents.map((ag) => ({
+    value: ag.id,
+    label: ag.name,
+    sublabel: ag.role,
+    meta: ag.turboMode ? 'Turbo' : 'Pro',
+    icon: <Bot className="w-3.5 h-3.5 text-blue-500" />,
+  }));
+
+  const providerOptions: DropdownOption[] = providers.map((p) => ({
+    value: p.id,
+    label: p.name,
+    sublabel: p.model,
+    meta: p.lastBenchmark?.ok ? `${p.lastBenchmark.ttftMs}ms` : undefined,
+    icon: <Cpu className="w-3.5 h-3.5 text-emerald-500" />,
+  }));
 
   const renderToolTraces = (traces?: ToolExecutionTrace[]) => {
     if (!traces || traces.length === 0) return null;
@@ -591,7 +804,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       }}
     >
-      {/* Drag-and-drop overlay */}
       {isDragging && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-blue-600/15 backdrop-blur-xs border-2 border-dashed border-blue-500 m-3 rounded-2xl pointer-events-none">
           <div className="rounded-xl bg-white dark:bg-slate-900 px-6 py-4 text-sm font-semibold text-slate-900 dark:text-white shadow-lg">
@@ -600,57 +812,62 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Top Chat Header */}
-      <header className="h-14 shrink-0 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0E131D] px-4 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Top Chat Header (All Custom Top-Down Popovers — Zero Native OS Select) */}
+      <header className="h-14 shrink-0 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0E131D] px-3 sm:px-4 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           {!sidebarOpen && (
             <button
               type="button"
               onClick={onOpenSidebar}
               title="Open sidebar"
-              className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <PanelLeftOpen className="w-4 h-4" />
             </button>
           )}
 
-          {/* Agent Selector */}
-          <select
+          <CustomDropdown
             value={activeAgent.id}
-            onChange={(e) =>
-              onUpdateThread((t) => ({ ...t, agentId: e.target.value }))
-            }
-            aria-label="Select Agent"
-            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-36 truncate"
-          >
-            {agents.map((ag) => (
-              <option key={ag.id} value={ag.id}>
-                {ag.name}
-              </option>
-            ))}
-          </select>
+            options={agentOptions}
+            onChange={(val) => onUpdateThread((t) => ({ ...t, agentId: val }))}
+            panelTitle="Select Agent"
+            ariaLabel="Select Agent"
+            searchable={false}
+            footerAction={{
+              label: '+ Create New Agent',
+              onClick: onCreateAgent,
+            }}
+          />
 
-          {/* Mid-chat Provider / Model Switcher */}
-          <select
+          <CustomDropdown
             value={activeProvider?.id || ''}
-            onChange={(e) =>
-              onUpdateThread((t) => ({ ...t, providerId: e.target.value }))
-            }
-            aria-label="Select Model Provider"
-            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-52 truncate"
-          >
-            {providers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.model})
-              </option>
-            ))}
-          </select>
+            options={providerOptions}
+            onChange={(val) => onUpdateThread((t) => ({ ...t, providerId: val }))}
+            panelTitle="Switch AI Model / Provider"
+            ariaLabel="Select Model Provider"
+            footerAction={{
+              label: 'Manage Providers & Keys...',
+              onClick: () => onOpenSettingsPanel('providers'),
+            }}
+          />
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {thread.messages.length > 0 && (
+            <button
+              type="button"
+              onClick={exportMarkdown}
+              title="Export chat as Markdown"
+              className="hidden md:inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setCompareMode((v) => !v)}
+            title="Side-by-side compare 2 models"
             className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               compareMode
                 ? 'border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400'
@@ -658,12 +875,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             }`}
           >
             <Columns2 className="w-3.5 h-3.5" />
-            Compare
+            <span className="hidden md:inline">Compare</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowAgentDrawer((v) => !v)}
+            title="Agent Settings & Long-Chat Memory"
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               showAgentDrawer
                 ? 'border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400'
@@ -671,7 +889,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Agent Settings</span>
+            <span className="hidden md:inline">Settings</span>
           </button>
 
           <button
@@ -687,27 +905,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         </div>
       </header>
 
-      {/* Main Chat + Slide-Over Agent Settings Drawer */}
+      {/* Main Chat + Slide-Over Agent & Memory Drawer */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Chat Scroll Stream */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
             {thread.messages.length === 0 ? (
-              <div className="max-w-3xl mx-auto pt-10 space-y-8">
+              <div className="max-w-3xl mx-auto pt-8 space-y-8">
                 <div className="space-y-2">
-                  <div className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <div className="inline-flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <Bot className="w-4 h-4 text-blue-500" />
                     <span>{activeAgent.name}</span>
                     <span aria-hidden="true">·</span>
                     <span>{activeProvider?.model}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{activeAgent.enabledPluginIds.length} tools</span>
+                    <span>Thinking: {effectiveThinking}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Full-Chat Memory On</span>
                   </div>
                   <h1 className="font-display text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-white">
                     What shall we build or research today?
                   </h1>
                   <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl leading-relaxed">
-                    Send text, images, videos, voice recordings, PDFs, or code files. Switch models anytime, run parallel tools, connect MCP servers, or inspect GitHub repositories live.
+                    Send text, images, videos, voice recordings, PDFs, or code files. Choose any thinking depth, switch providers mid-chat, and rely on automatic rolling memory across long conversations.
                   </p>
                 </div>
 
@@ -734,7 +953,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 {thread.messages.map((msg, msgIdx) => (
                   <div
                     key={msg.id}
-                    className={msg.role === 'user' ? 'flex justify-end' : 'space-y-3'}
+                    className={
+                      msg.role === 'user' ? 'flex justify-end group' : 'space-y-3 group'
+                    }
                   >
                     {msg.role === 'user' ? (
                       <div className="max-w-[85%] space-y-2 items-end flex flex-col">
@@ -747,7 +968,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   <button
                                     key={att.id}
                                     type="button"
-                                    onClick={() => setLightboxImage({ src: dataUri, name: att.name })}
+                                    onClick={() =>
+                                      setLightboxImage({ src: dataUri, name: att.name })
+                                    }
                                     className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 max-w-52 cursor-pointer"
                                   >
                                     <img
@@ -774,7 +997,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                     key={att.id}
                                     className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2"
                                   >
-                                    <audio src={dataUri} controls className="h-8 max-w-60" />
+                                    <audio
+                                      src={dataUri}
+                                      controls
+                                      className="h-8 max-w-60"
+                                    />
                                   </div>
                                 );
                               }
@@ -793,14 +1020,72 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             })}
                           </div>
                         )}
-                        {msg.content && (
-                          <div className="rounded-2xl bg-blue-600 px-4 py-2.5 text-sm text-white leading-relaxed whitespace-pre-wrap">
-                            {msg.content}
+
+                        {editingMsgId === msg.id ? (
+                          <div className="w-full min-w-[260px] sm:min-w-[380px] rounded-xl border border-blue-500 bg-white dark:bg-slate-900 p-3 space-y-2">
+                            <textarea
+                              rows={3}
+                              value={editingContent}
+                              onChange={(e) => setEditingContent(e.target.value)}
+                              className="w-full resize-none bg-transparent text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                            />
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingMsgId(null)}
+                                className="px-2.5 py-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveEditedUserMessage(msgIdx, msg)}
+                                className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                              >
+                                Save & Resend
+                              </button>
+                            </div>
                           </div>
+                        ) : (
+                          <>
+                            {msg.content && (
+                              <div className="rounded-2xl bg-blue-600 px-4 py-2.5 text-sm text-white leading-relaxed whitespace-pre-wrap">
+                                {msg.content}
+                              </div>
+                            )}
+                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity text-[11px] text-slate-400">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingMsgId(msg.id);
+                                  setEditingContent(msg.content);
+                                }}
+                                title="Edit & resend"
+                                className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => pinTextToMemory(msg.content)}
+                                title="Pin to chat memory"
+                                className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-blue-500 cursor-pointer"
+                              >
+                                <Pin className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteMessage(msg.id)}
+                                title="Delete"
+                                className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-red-500 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </>
                         )}
                       </div>
                     ) : msg.compareBranches ? (
-                      /* Side-by-side Compare Mode output */
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {msg.compareBranches.map((branch) => (
                           <div
@@ -811,7 +1096,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               <span className="font-semibold text-slate-900 dark:text-slate-100">
                                 {branch.providerName}
                               </span>
-                              <span className="font-mono text-slate-500">{branch.model}</span>
+                              <span className="font-mono text-slate-500">
+                                {branch.model}
+                              </span>
                             </div>
                             {renderToolTraces(branch.toolTraces)}
                             {branch.content ? (
@@ -834,14 +1121,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             )}
                             {branch.metrics && (
                               <div className="text-[11px] font-mono text-slate-500 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
-                                TTFT {branch.metrics.ttftMs}ms · Total {branch.metrics.totalMs}ms · {branch.metrics.toolCount} tools
+                                TTFT {branch.metrics.ttftMs}ms · Total{' '}
+                                {branch.metrics.totalMs}ms · {branch.metrics.toolCount}{' '}
+                                tools
                               </div>
                             )}
                           </div>
                         ))}
                       </div>
                     ) : (
-                      /* Standard Assistant Response */
                       <div className="space-y-3">
                         {renderToolTraces(msg.toolTraces)}
 
@@ -865,12 +1153,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               {msg.content}
                             </ReactMarkdown>
                           </div>
-                        ) : !msg.error ? (
+                        ) : !msg.error && !msg.stopped ? (
                           <div className="flex items-center gap-2 text-xs text-slate-500">
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
                             <span>Thinking and streaming...</span>
                           </div>
                         ) : null}
+
+                        {msg.stopped && (
+                          <div className="text-xs text-amber-500">
+                            Generation stopped by user.
+                          </div>
+                        )}
 
                         {msg.error && (
                           <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
@@ -906,8 +1200,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           </div>
                         )}
 
-                        {/* Action Bar + Measured Latency */}
-                        {(msg.content || msg.metrics) && (
+                        {(msg.content || msg.metrics || msg.stopped || msg.error) && (
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-500 dark:text-slate-400">
                             <div className="flex items-center gap-1">
                               {msg.content && (
@@ -932,7 +1225,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                     }`}
                                   >
                                     <Volume2 className="w-3.5 h-3.5" />
-                                    <span>{speakingMsgId === msg.id ? 'Stop' : 'Speak'}</span>
+                                    <span>
+                                      {speakingMsgId === msg.id ? 'Stop' : 'Speak'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => pinTextToMemory(msg.content)}
+                                    title="Pin key answer to chat memory"
+                                    className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+                                  >
+                                    <Pin className="w-3.5 h-3.5" />
                                   </button>
                                 </>
                               )}
@@ -943,6 +1246,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
                                 <span>Retry</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteMessage(msg.id)}
+                                title="Delete response"
+                                className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-red-500 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
 
@@ -955,6 +1266,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 <span>Total {msg.metrics.totalMs}ms</span>
                                 <span aria-hidden="true">·</span>
                                 <span>{msg.metrics.toolCount} tools</span>
+                                {msg.metrics.memoryDigestActive && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="text-blue-500">Memory Digest</span>
+                                  </>
+                                )}
                               </div>
                             )}
                           </div>
@@ -968,35 +1285,62 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             )}
           </div>
 
-          {/* Bottom Multimodal Composer */}
+          {/* Bottom Multimodal Composer + Top-Up Feature Strip */}
           <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0E131D]">
-            <div className="max-w-3xl mx-auto space-y-2.5">
-              {/* Compare secondary model bar */}
+            <div className="max-w-3xl mx-auto space-y-2.5 relative">
+              {/* Slash Commands Popover */}
+              {showSlashMenu && (
+                <div className="absolute bottom-full left-0 mb-2 z-40 w-80 max-w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111622] shadow-xl p-1.5 space-y-0.5">
+                  <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-500">
+                    Slash Prompt Templates
+                  </div>
+                  {SLASH_COMMANDS.map((cmd) => (
+                    <button
+                      key={cmd.command}
+                      type="button"
+                      onClick={() => {
+                        setInput(cmd.template);
+                        setShowSlashMenu(false);
+                      }}
+                      className="w-full text-left rounded-lg px-2.5 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+                          {cmd.command}
+                        </span>
+                        <span className="text-slate-700 dark:text-slate-200 font-medium">
+                          {cmd.label}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {cmd.description}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Compare Model Picker Bar */}
               {compareMode && (
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-600/5 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-600/5 px-3 py-2 text-xs">
                   <span className="font-medium text-blue-600 dark:text-blue-400">
-                    Side-by-Side Compare Enabled
+                    Compare Mode Active
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="text-slate-500">Compare against:</span>
-                    <select
+                    <span className="text-slate-500">Against:</span>
+                    <CustomDropdown
                       value={compareProviderId}
-                      onChange={(e) => setCompareProviderId(e.target.value)}
-                      className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-mono text-xs"
-                    >
-                      {providers.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.model})
-                        </option>
-                      ))}
-                    </select>
+                      options={providerOptions}
+                      onChange={setCompareProviderId}
+                      direction="up"
+                      align="right"
+                      panelTitle="Compare Provider"
+                    />
                   </div>
                 </div>
               )}
 
-              {attachError && (
-                <div className="text-xs text-red-500 px-1">{attachError}</div>
-              )}
+              {attachError && <div className="text-xs text-red-500 px-1">{attachError}</div>}
 
               {/* Staged Attachments Preview */}
               {attachments.length > 0 && (
@@ -1044,25 +1388,95 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </div>
               )}
 
-              {/* Composer Box */}
+              {/* Quick Feature Control Row above/integrated with composer */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <CustomDropdown
+                  value={effectiveThinking}
+                  options={THINKING_OPTIONS}
+                  onChange={(val) =>
+                    onUpdateThread((t) => ({
+                      ...t,
+                      thinkingLevel: val as ThinkingLevel,
+                    }))
+                  }
+                  direction="up"
+                  searchable={false}
+                  panelTitle="Thinking Depth"
+                  ariaLabel="Thinking level"
+                />
+
+                <CustomDropdown
+                  value={String(effectiveTemperature)}
+                  options={STYLE_OPTIONS}
+                  onChange={(val) =>
+                    onUpdateThread((t) => ({ ...t, temperature: Number(val) }))
+                  }
+                  direction="up"
+                  searchable={false}
+                  panelTitle="Response Style"
+                  ariaLabel="Response style"
+                />
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateThread((t) => ({
+                      ...t,
+                      webSearchEnabled: !webSearchEnabled,
+                    }))
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    webSearchEnabled
+                      ? 'border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400'
+                      : 'border-slate-200 dark:border-slate-700/90 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Search</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateThread((t) => ({
+                      ...t,
+                      urlContextEnabled: !urlContextEnabled,
+                    }))
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    urlContextEnabled
+                      ? 'border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400'
+                      : 'border-slate-200 dark:border-slate-700/90 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">URL Reader</span>
+                </button>
+              </div>
+
+              {/* Composer Input Box */}
               <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-2.5 focus-within:ring-2 focus-within:ring-blue-500">
                 <textarea
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setInput(val);
+                    setShowSlashMenu(val === '/');
+                  }}
                   onPaste={handlePaste}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      runPrompt(input, attachments);
+                      if (!isStreaming) runPrompt(input, attachments);
                     }
                   }}
                   rows={2}
-                  placeholder="Message Agent Haru... (Drop or paste images, videos, audio, PDFs, or code)"
+                  placeholder="Message Agent Haru... (Type / for prompt templates, or drop images, video, audio, PDF, code)"
                   className="w-full resize-none bg-transparent px-1.5 py-1 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                 />
 
                 <div className="mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -1083,7 +1497,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       <Paperclip className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Media / File</span>
+                      <span className="hidden sm:inline">Media</span>
                     </button>
 
                     <button
@@ -1104,6 +1518,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setShowSlashMenu((s) => !s)}
+                      title="Slash prompt templates"
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+                        showSlashMenu
+                          ? 'bg-blue-600/10 text-blue-600 dark:text-blue-400'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Slash className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Prompts</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() =>
                         onSaveAgent({ ...activeAgent, turboMode: !activeAgent.turboMode })
                       }
@@ -1114,42 +1542,45 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       }`}
                     >
                       <Zap className="w-3.5 h-3.5" />
-                      <span>Turbo</span>
+                      <span className="hidden sm:inline">Turbo</span>
                     </button>
                   </div>
 
-                  {isStreaming ? (
-                    <button
-                      type="button"
-                      onClick={stopGeneration}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-500 cursor-pointer"
-                    >
-                      <Square className="w-3.5 h-3.5" />
-                      Stop
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => runPrompt(input, attachments)}
-                      disabled={!input.trim() && attachments.length === 0}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      Send
-                    </button>
-                  )}
+                  {/* Send OR Stop Generation Button */}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isStreaming ? (
+                      <button
+                        type="button"
+                        onClick={stopGeneration}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-500 transition-colors cursor-pointer"
+                      >
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => runPrompt(input, attachments)}
+                        disabled={!input.trim() && attachments.length === 0}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 transition-colors cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Send</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right Slide-Over Agent Settings Drawer */}
+        {/* Right Slide-Over Agent Settings & Long-Chat Memory Drawer */}
         {showAgentDrawer && (
-          <aside className="w-80 shrink-0 border-l border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0E131D] p-4 overflow-y-auto space-y-5">
+          <aside className="fixed sm:static inset-y-0 right-0 z-40 w-80 max-w-[90vw] shrink-0 border-l border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0E131D] p-4 overflow-y-auto space-y-5 shadow-xl sm:shadow-none">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Agent Settings
+                Agent & Memory
               </h2>
               <button
                 type="button"
@@ -1158,6 +1589,74 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Long-Chat Memory Inspector */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Full-Chat Memory
+                </span>
+                <span className="font-mono text-[11px] text-emerald-500">
+                  {thread.messages.length} turns active
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Every provider receives full conversation continuity with automatic rolling digest compression on long threads plus your pinned facts below.
+              </p>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newFactInput.trim()) return;
+                  pinTextToMemory(newFactInput);
+                  setNewFactInput('');
+                }}
+                className="flex gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={newFactInput}
+                  onChange={(e) => setNewFactInput(e.target.value)}
+                  placeholder="Pin a permanent fact..."
+                  className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </form>
+
+              {(thread.pinnedFacts || []).length > 0 && (
+                <div className="space-y-1 pt-1">
+                  {(thread.pinnedFacts || []).map((fact, idx) => (
+                    <div
+                      key={`${fact}_${idx}`}
+                      className="flex items-start justify-between gap-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <span className="text-slate-700 dark:text-slate-300 break-words">
+                        {fact}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateThread((t) => ({
+                            ...t,
+                            pinnedFacts: (t.pinnedFacts || []).filter(
+                              (_, i) => i !== idx
+                            ),
+                          }))
+                        }
+                        className="text-slate-400 hover:text-red-500 shrink-0 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="space-y-3">
@@ -1176,9 +1675,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  System Prompt
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-medium text-slate-500">
+                    System Prompt
+                  </label>
+                  <CustomDropdown
+                    value=""
+                    placeholder="Load Preset"
+                    options={SYSTEM_PROMPT_PRESETS.map((p) => ({
+                      value: p.name,
+                      label: p.name,
+                    }))}
+                    onChange={(name) => {
+                      const found = SYSTEM_PROMPT_PRESETS.find((x) => x.name === name);
+                      if (found) {
+                        onSaveAgent({ ...activeAgent, systemInstruction: found.prompt });
+                      }
+                    }}
+                    align="right"
+                    searchable={false}
+                    triggerClassName="py-1 px-2 text-[11px]"
+                  />
+                </div>
                 <textarea
                   rows={4}
                   value={activeAgent.systemInstruction}
@@ -1284,7 +1802,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <span>{github.autoAttachTools ? 'On' : 'Off'}</span>
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                Connected MCP Servers: {mcpServers.filter((s) => s.status === 'connected').length}
+                Connected MCP Servers:{' '}
+                {mcpServers.filter((s) => s.status === 'connected').length}
               </div>
             </div>
           </aside>
@@ -1297,7 +1816,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           onClick={() => setLightboxImage(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6"
         >
-          <div className="max-w-4xl max-h-full space-y-2" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="max-w-4xl max-h-full space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between text-xs text-white">
               <span className="flex items-center gap-1.5">
                 <ImageIcon className="w-4 h-4" />

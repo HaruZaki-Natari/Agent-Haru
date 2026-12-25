@@ -101,8 +101,9 @@ npm install
 npx cap add android
 npx cap sync android
 cd android
-./gradlew assembleRelease
-echo "APK built at: android/app/build/outputs/apk/release/app-release-unsigned.apk"
+chmod +x gradlew
+./gradlew assembleDebug
+echo "Installable APK built at: android/app/build/outputs/apk/debug/app-debug.apk"
 `
     );
 
@@ -110,15 +111,20 @@ echo "APK built at: android/app/build/outputs/apk/release/app-release-unsigned.a
       'README-RELEASE-v0.1.md',
       `# ${appName} v${versionName} — Android APK Build Kit
 
-1. Ensure Node.js 20+ and Android Studio (SDK 34+ & Java 17) are installed.
+## Option A: Automatic GitHub Release APK (Recommended)
+This repository already includes \`.github/workflows/release-apk.yml\`.
+Push this project to GitHub (\`HaruZaki-Natari/Agent-Haru\`) and GitHub Actions will automatically compile \`Agent-Haru-v${versionName}.apk\` and publish it under **Releases**.
+
+## Option B: Local Build
+1. Ensure Node.js 20+ and Android Studio (SDK 34+ & Java 21) are installed.
 2. Run:
    \`\`\`bash
    npm install
    npx cap add android
    npx cap sync android
-   cd android && ./gradlew assembleRelease
+   cd android && ./gradlew assembleDebug
    \`\`\`
-3. Sign \`android/app/build/outputs/apk/release/app-release-unsigned.apk\` with your release keystore before publishing or distributing.
+3. Install \`android/app/build/outputs/apk/debug/app-debug.apk\` directly on your Android device (or run \`./gradlew assembleRelease\` and sign with your release keystore for Play Store distribution).
 `
     );
 
@@ -177,7 +183,7 @@ echo "APK built at: android/app/build/outputs/apk/release/app-release-unsigned.a
             Release v{versionName} & Mobile APK Packaging
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Install Agent Haru directly as a standalone Android/iOS/Desktop PWA, export your Capacitor Android APK build project, or package commercial Agent preset packs.
+            Install Agent Haru directly as a standalone Android/iOS/Desktop PWA, trigger the GitHub Actions APK Release workflow, or package commercial Agent preset packs.
           </p>
         </div>
 
@@ -202,19 +208,24 @@ echo "APK built at: android/app/build/outputs/apk/release/app-release-unsigned.a
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Card 1: Instant Mobile PWA Install + Capacitor Android APK Builder */}
+          {/* Card 1: Instant Mobile PWA Install + GitHub Actions & Capacitor Android APK Builder */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E131D] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 <Smartphone className="w-4 h-4 text-blue-500" />
-                Android APK & Mobile Release
+                Android APK & GitHub Release
               </div>
               <PWAInstallButton compact />
             </div>
 
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Agent Haru ships with a full PWA Manifest and Service Worker so Android Chrome can install it immediately. To compile a signed <code className="font-mono">.apk</code> binary for distribution, export the pre-configured Capacitor Android project below.
-            </p>
+            <div className="rounded-lg border border-blue-500/25 bg-blue-500/5 p-3 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
+              <div className="font-semibold text-blue-600 dark:text-blue-400">
+                Auto-APK GitHub Workflow Ready (.github/workflows/release-apk.yml)
+              </div>
+              <p className="leading-relaxed text-slate-600 dark:text-slate-400">
+                Push this project to GitHub and GitHub Actions will automatically compile <code className="font-mono">Agent-Haru-v{versionName}.apk</code> with Android SDK &amp; Capacitor and attach it directly to your GitHub Releases page.
+              </p>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -252,7 +263,7 @@ echo "APK built at: android/app/build/outputs/apk/release/app-release-unsigned.a
               className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
             >
               <FileArchive className="w-4 h-4" />
-              Download Android APK Build Kit (.zip)
+              Download Local APK Build Kit (.zip)
             </button>
           </div>
 

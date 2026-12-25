@@ -5,7 +5,7 @@ export type ProviderType =
   | 'anthropic'
   | 'custom_http';
 
-export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
 export interface ProviderConfig {
   id: string;
@@ -144,6 +144,8 @@ export interface RunMetrics {
   fallbackUsed?: boolean;
   promptTokens?: number;
   outputTokens?: number;
+  contextMessagesUsed?: number;
+  memoryDigestActive?: boolean;
 }
 
 export interface CompareBranch {
@@ -171,6 +173,7 @@ export interface ChatMessage {
   compareBranches?: CompareBranch[];
   createdAt: string;
   error?: string;
+  stopped?: boolean;
 }
 
 export interface ChatThread {
@@ -178,6 +181,11 @@ export interface ChatThread {
   title: string;
   agentId: string;
   providerId?: string;
+  thinkingLevel?: ThinkingLevel;
+  webSearchEnabled?: boolean;
+  urlContextEnabled?: boolean;
+  temperature?: number;
+  pinnedFacts?: string[];
   pinned?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -197,4 +205,11 @@ export interface AgentRunRequest {
   mcpServers: McpServerConfig[];
   github?: GithubWorkspaceConfig;
   kvMemory?: Record<string, string>;
+  chatOptions?: {
+    thinkingLevel?: ThinkingLevel;
+    webSearchEnabled?: boolean;
+    urlContextEnabled?: boolean;
+    temperature?: number;
+    pinnedFacts?: string[];
+  };
 }

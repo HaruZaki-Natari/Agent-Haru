@@ -4,7 +4,9 @@ import {
   ChatAttachment,
   CitationItem,
   ProviderConfig,
+  ThinkingLevel,
 } from '../src/types.js';
+import { prepareLongContextMessages } from './memory.js';
 import { assertSafeExternalUrl } from './security.js';
 import {
   ToolRuntimeContext,
@@ -34,18 +36,18 @@ function getGeminiClient(apiKey?: string) {
 
 function resolveGeminiThinkingLevel(
   model: string,
-  requested?: string,
+  requested?: ThinkingLevel,
   turboMode?: boolean
-): 'minimal' | 'low' | 'medium' | 'high' | undefined {
-  const level = turboMode ? (model === 'gemini-4-hydrogen' ? 'low' : 'minimal') : requested;
-  if (!level) return undefined;
-  if (model === 'gemini-4-hydrogen' && level === 'minimal') {
+): ThinkingLevel | undefined {
+  const effective: ThinkingLevel | undefined = requested ?? (turboMode ? 'minimal' : undefined);
+  if (!effective) return undefined;
+  if (model === 'gemini-3.5-flash-lite') {
+    return 'minimal';
+  }
+  if (model === 'gemini-4-hydrogen' && effective === 'minimal') {
     return 'low';
   }
-  if (level === 'minimal' || level === 'low' || level === 'medium' || level === 'high') {
-    return level;
-  }
-  return undefined;
+  return effective;
 }
 
 function safeParseArgs(raw: unknown): Record<string, unknown> {
@@ -150,9 +152,13 @@ async function runToolCalls(
   toolSpecs: UnifiedToolSpec[],
   ctx: ToolRuntimeContext,
   parallel: boolean,
-  emit: SseEmitter
+  emit: SseEmitter,
+  abortSignal?: AbortSignal
 ): Promise<Array<{ call: NormalizedToolCall; result: unknown; ok: boolean; durationMs: number }>> {
   const runOne = async (call: NormalizedToolCall) => {
+    if (abortSignal?.aborted) {
+      throw new Error('Aborted');
+    }
     const t0 = Date.now();
     emit('tool_start', { id: call.id, name: call.name, args: call.arguments });
     try {
@@ -184,11 +190,16 @@ async function runGeminiAgent(
   provider: ProviderConfig,
   toolSpecs: UnifiedToolSpec[],
   ctx: ToolRuntimeContext,
-  emit: SseEmitter
+  systemInstruction: string,
+  preparedMessages: AgentRunRequest['messages'],
+  digestActive: boolean,
+  emit: SseEmitter,
+  abortSignal?: AbortSignal
 ) {
   const ai = getGeminiClient(provider.type === 'gemini_custom' ? provider.apiKey : undefined);
   const model = provider.model?.trim() || 'gemini-helium';
-  const thinkingLevel = resolveGeminiThinkingLevel(model, provider.thinkingLevel, req.agent.turboMode);
+  const requestedThinking = req.chatOptions?.thinkingLevel ?? provider.thinkingLevel;
+  const thinkingLevel = resolveGeminiThinkingLevel(model, requestedThinking, req.agent.turboMode);
 
   const tools: Array<Record<string, unknown>> = toolSpecs.map((spec) => ({
     type: 'function',
@@ -197,14 +208,14 @@ async function runGeminiAgent(
     parameters: spec.parameters,
   }));
 
-  if (provider.enableGoogleSearch) {
+  if (req.chatOptions?.webSearchEnabled ?? provider.enableGoogleSearch) {
     tools.push({ type: 'google_search' });
   }
-  if (provider.enableUrlContext) {
+  if (req.chatOptions?.urlContextEnabled ?? provider.enableUrlContext) {
     tools.push({ type: 'url_context' });
   }
 
-  const inputTurns: Array<Record<string, unknown>> = req.messages.map((m) => ({
+  const inputTurns: Array<Record<string, unknown>> = preparedMessages.map((m) => ({
     type: m.role === 'user' ? 'user_input' : 'model_output',
     content: buildGeminiContentBlocks(m.content, m.attachments),
   }));
@@ -219,11 +230,12 @@ async function runGeminiAgent(
   let currentInput: unknown = inputTurns;
 
   for (let stepIdx = 0; stepIdx < maxSteps; stepIdx++) {
+    if (abortSignal?.aborted) break;
     stepsCount++;
     const reqPayload: Record<string, unknown> = {
       model,
       input: currentInput,
-      system_instruction: req.agent.systemInstruction || 'You are Agent Haru, a fast and precise AI assistant.',
+      system_instruction: systemInstruction,
       store: false,
       stream: true,
     };
@@ -243,6 +255,7 @@ async function runGeminiAgent(
     const collectedSteps: Array<Record<string, unknown>> = [];
 
     for await (const event of stream) {
+      if (abortSignal?.aborted) break;
       const eventType = String(event.event_type || '');
       if (eventType === 'step.delta') {
         const delta = (event.delta as Record<string, unknown>) || {};
@@ -270,6 +283,8 @@ async function runGeminiAgent(
         }
       }
     }
+
+    if (abortSignal?.aborted) break;
 
     for (const step of collectedSteps) {
       if (step.type === 'function_call') {
@@ -308,7 +323,8 @@ async function runGeminiAgent(
       toolSpecs,
       ctx,
       req.agent.parallelTools,
-      emit
+      emit,
+      abortSignal
     );
 
     const resultSteps = executed.map((ex) => ({
@@ -330,6 +346,8 @@ async function runGeminiAgent(
     totalMs: Date.now() - startedAt,
     toolCount: totalToolCount,
     stepsCount,
+    contextMessagesUsed: preparedMessages.length,
+    memoryDigestActive: digestActive,
   });
 }
 
@@ -338,7 +356,11 @@ async function runOpenAiCompatibleAgent(
   provider: ProviderConfig,
   toolSpecs: UnifiedToolSpec[],
   ctx: ToolRuntimeContext,
-  emit: SseEmitter
+  systemInstruction: string,
+  preparedMessages: AgentRunRequest['messages'],
+  digestActive: boolean,
+  emit: SseEmitter,
+  abortSignal?: AbortSignal
 ) {
   const rawBase = (provider.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const endpoint = rawBase.endsWith('/chat/completions') ? rawBase : `${rawBase}/chat/completions`;
@@ -362,11 +384,8 @@ async function runOpenAiCompatibleAgent(
   }));
 
   const messages: Array<Record<string, unknown>> = [
-    {
-      role: 'system',
-      content: req.agent.systemInstruction || 'You are Agent Haru, a fast and precise AI assistant.',
-    },
-    ...req.messages.map((m) => ({
+    { role: 'system', content: systemInstruction },
+    ...preparedMessages.map((m) => ({
       role: m.role,
       content: buildOpenAiMessageContent(m.content, m.attachments),
     })),
@@ -379,20 +398,24 @@ async function runOpenAiCompatibleAgent(
   let stepsCount = 0;
   let promptTokens = 0;
   let outputTokens = 0;
+  const effectiveTemp = req.chatOptions?.temperature ?? provider.temperature;
 
   for (let stepIdx = 0; stepIdx < maxSteps; stepIdx++) {
+    if (abortSignal?.aborted) break;
     stepsCount++;
     const body: Record<string, unknown> = {
       model: provider.model,
       messages,
       stream: true,
     };
-    if (provider.temperature !== undefined) body.temperature = provider.temperature;
+    if (effectiveTemp !== undefined) body.temperature = effectiveTemp;
     if (provider.maxTokens) body.max_tokens = provider.maxTokens;
     if (tools.length > 0) body.tools = tools;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), provider.timeoutMs || 45000);
+    const onParentAbort = () => controller.abort();
+    abortSignal?.addEventListener('abort', onParentAbort, { once: true });
 
     try {
       const res = await fetch(safeUrl.toString(), {
@@ -418,6 +441,10 @@ async function runOpenAiCompatibleAgent(
       const toolCallAcc = new Map<number, { id: string; name: string; argsRaw: string }>();
 
       while (true) {
+        if (abortSignal?.aborted) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
@@ -468,6 +495,8 @@ async function runOpenAiCompatibleAgent(
         }
       }
 
+      if (abortSignal?.aborted) break;
+
       const calls = Array.from(toolCallAcc.values()).filter((c) => c.name);
       if (calls.length === 0) {
         break;
@@ -495,7 +524,8 @@ async function runOpenAiCompatibleAgent(
         toolSpecs,
         ctx,
         req.agent.parallelTools,
-        emit
+        emit,
+        abortSignal
       );
 
       for (const ex of executed) {
@@ -507,6 +537,7 @@ async function runOpenAiCompatibleAgent(
       }
     } finally {
       clearTimeout(timer);
+      abortSignal?.removeEventListener('abort', onParentAbort);
     }
   }
 
@@ -519,6 +550,8 @@ async function runOpenAiCompatibleAgent(
     stepsCount,
     promptTokens: promptTokens || undefined,
     outputTokens: outputTokens || undefined,
+    contextMessagesUsed: preparedMessages.length,
+    memoryDigestActive: digestActive,
   });
 }
 
@@ -527,7 +560,11 @@ async function runAnthropicAgent(
   provider: ProviderConfig,
   toolSpecs: UnifiedToolSpec[],
   ctx: ToolRuntimeContext,
-  emit: SseEmitter
+  systemInstruction: string,
+  preparedMessages: AgentRunRequest['messages'],
+  digestActive: boolean,
+  emit: SseEmitter,
+  abortSignal?: AbortSignal
 ) {
   const rawBase = (provider.baseUrl || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
   const endpoint = rawBase.endsWith('/messages') ? rawBase : `${rawBase}/messages`;
@@ -550,7 +587,7 @@ async function runAnthropicAgent(
     input_schema: spec.parameters,
   }));
 
-  const messages: Array<Record<string, unknown>> = req.messages.map((m) => ({
+  const messages: Array<Record<string, unknown>> = preparedMessages.map((m) => ({
     role: m.role,
     content: buildAnthropicMessageContent(m.content, m.attachments),
   }));
@@ -562,103 +599,126 @@ async function runAnthropicAgent(
   let stepsCount = 0;
 
   for (let stepIdx = 0; stepIdx < maxSteps; stepIdx++) {
+    if (abortSignal?.aborted) break;
     stepsCount++;
     const body: Record<string, unknown> = {
       model: provider.model,
       max_tokens: provider.maxTokens || 4096,
-      system: req.agent.systemInstruction || 'You are Agent Haru, a fast and precise AI assistant.',
+      system: systemInstruction,
       messages,
       stream: true,
     };
     if (tools.length > 0) body.tools = tools;
 
-    const res = await fetch(safeUrl.toString(), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
-    if (!res.ok || !res.body) {
-      const errTxt = await res.text().catch(() => '');
-      throw new Error(`Anthropic HTTP ${res.status}: ${errTxt.slice(0, 400) || res.statusText}`);
-    }
+    const controller = new AbortController();
+    const onParentAbort = () => controller.abort();
+    abortSignal?.addEventListener('abort', onParentAbort, { once: true });
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    const contentBlocks: Array<Record<string, unknown>> = [];
-    const toolAcc = new Map<number, { id: string; name: string; jsonRaw: string }>();
+    try {
+      const res = await fetch(safeUrl.toString(), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        const errTxt = await res.text().catch(() => '');
+        throw new Error(`Anthropic HTTP ${res.status}: ${errTxt.slice(0, 400) || res.statusText}`);
+      }
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || '';
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const contentBlocks: Array<Record<string, unknown>> = [];
+      const toolAcc = new Map<number, { id: string; name: string; jsonRaw: string }>();
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const payload = trimmed.slice(5).trim();
-        if (!payload) continue;
-        try {
-          const ev = JSON.parse(payload) as Record<string, unknown>;
-          if (ev.type === 'content_block_start') {
-            const idx = Number(ev.index ?? 0);
-            const block = (ev.content_block as Record<string, unknown>) || {};
-            if (block.type === 'tool_use') {
-              toolAcc.set(idx, {
-                id: String(block.id || `toolu_${idx}`),
-                name: String(block.name || ''),
-                jsonRaw: '',
-              });
+      while (true) {
+        if (abortSignal?.aborted) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload) continue;
+          try {
+            const ev = JSON.parse(payload) as Record<string, unknown>;
+            if (ev.type === 'content_block_start') {
+              const idx = Number(ev.index ?? 0);
+              const block = (ev.content_block as Record<string, unknown>) || {};
+              if (block.type === 'tool_use') {
+                toolAcc.set(idx, {
+                  id: String(block.id || `toolu_${idx}`),
+                  name: String(block.name || ''),
+                  jsonRaw: '',
+                });
+              }
+            } else if (ev.type === 'content_block_delta') {
+              const idx = Number(ev.index ?? 0);
+              const delta = (ev.delta as Record<string, unknown>) || {};
+              if (delta.type === 'text_delta' && typeof delta.text === 'string') {
+                if (!ttftMs) ttftMs = Date.now() - startedAt;
+                emit('text', { text: delta.text });
+              } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
+                emit('thought', { text: delta.thinking });
+              } else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+                const entry = toolAcc.get(idx);
+                if (entry) entry.jsonRaw += delta.partial_json;
+              }
             }
-          } else if (ev.type === 'content_block_delta') {
-            const idx = Number(ev.index ?? 0);
-            const delta = (ev.delta as Record<string, unknown>) || {};
-            if (delta.type === 'text_delta' && typeof delta.text === 'string') {
-              if (!ttftMs) ttftMs = Date.now() - startedAt;
-              emit('text', { text: delta.text });
-            } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
-              emit('thought', { text: delta.thinking });
-            } else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
-              const entry = toolAcc.get(idx);
-              if (entry) entry.jsonRaw += delta.partial_json;
-            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
         }
       }
-    }
 
-    const toolCalls = Array.from(toolAcc.values()).filter((t) => t.name);
-    if (toolCalls.length === 0) break;
+      if (abortSignal?.aborted) break;
 
-    for (const tc of toolCalls) {
-      contentBlocks.push({
-        type: 'tool_use',
-        id: tc.id,
-        name: tc.name,
-        input: safeParseArgs(tc.jsonRaw),
+      const toolCalls = Array.from(toolAcc.values()).filter((t) => t.name);
+      if (toolCalls.length === 0) break;
+
+      for (const tc of toolCalls) {
+        contentBlocks.push({
+          type: 'tool_use',
+          id: tc.id,
+          name: tc.name,
+          input: safeParseArgs(tc.jsonRaw),
+        });
+      }
+      messages.push({ role: 'assistant', content: contentBlocks });
+
+      const normalizedCalls: NormalizedToolCall[] = toolCalls.map((c) => ({
+        id: c.id,
+        name: c.name,
+        arguments: safeParseArgs(c.jsonRaw),
+      }));
+      totalToolCount += normalizedCalls.length;
+      const executed = await runToolCalls(
+        normalizedCalls,
+        toolSpecs,
+        ctx,
+        req.agent.parallelTools,
+        emit,
+        abortSignal
+      );
+      messages.push({
+        role: 'user',
+        content: executed.map((ex) => ({
+          type: 'tool_result',
+          tool_use_id: ex.call.id,
+          content: JSON.stringify(ex.result),
+        })),
       });
+    } finally {
+      abortSignal?.removeEventListener('abort', onParentAbort);
     }
-    messages.push({ role: 'assistant', content: contentBlocks });
-
-    const normalizedCalls: NormalizedToolCall[] = toolCalls.map((c) => ({
-      id: c.id,
-      name: c.name,
-      arguments: safeParseArgs(c.jsonRaw),
-    }));
-    totalToolCount += normalizedCalls.length;
-    const executed = await runToolCalls(normalizedCalls, toolSpecs, ctx, req.agent.parallelTools, emit);
-    messages.push({
-      role: 'user',
-      content: executed.map((ex) => ({
-        type: 'tool_result',
-        tool_use_id: ex.call.id,
-        content: JSON.stringify(ex.result),
-      })),
-    });
   }
 
   emit('metrics', {
@@ -668,13 +728,19 @@ async function runAnthropicAgent(
     totalMs: Date.now() - startedAt,
     toolCount: totalToolCount,
     stepsCount,
+    contextMessagesUsed: preparedMessages.length,
+    memoryDigestActive: digestActive,
   });
 }
 
 async function runCustomHttpAgent(
   req: AgentRunRequest,
   provider: ProviderConfig,
-  emit: SseEmitter
+  systemInstruction: string,
+  preparedMessages: AgentRunRequest['messages'],
+  digestActive: boolean,
+  emit: SseEmitter,
+  abortSignal?: AbortSignal
 ) {
   const safeUrl = await assertSafeExternalUrl(provider.baseUrl);
   const headers: Record<string, string> = {
@@ -691,9 +757,10 @@ async function runCustomHttpAgent(
     headers,
     body: JSON.stringify({
       model: provider.model,
-      system: req.agent.systemInstruction,
-      messages: req.messages,
+      system: systemInstruction,
+      messages: preparedMessages,
     }),
+    signal: abortSignal,
   });
   const text = await res.text();
   if (!res.ok) {
@@ -727,10 +794,16 @@ async function runCustomHttpAgent(
     totalMs: nowMs,
     toolCount: 0,
     stepsCount: 1,
+    contextMessagesUsed: preparedMessages.length,
+    memoryDigestActive: digestActive,
   });
 }
 
-export async function executeAgentStream(req: AgentRunRequest, emit: SseEmitter) {
+export async function executeAgentStream(
+  req: AgentRunRequest,
+  emit: SseEmitter,
+  abortSignal?: AbortSignal
+) {
   const toolSpecs = buildUnifiedToolList(
     req.plugins,
     req.mcpServers,
@@ -744,6 +817,19 @@ export async function executeAgentStream(req: AgentRunRequest, emit: SseEmitter)
     kvMemory: req.kvMemory || {},
   };
 
+  const prepared = prepareLongContextMessages(
+    req.messages,
+    req.chatOptions?.pinnedFacts || [],
+    req.kvMemory || {}
+  );
+
+  const baseInstruction =
+    req.agent.systemInstruction ||
+    'You are Agent Haru, a fast and precise AI assistant.';
+  const fullSystemInstruction = prepared.memorySystemBlock
+    ? `${baseInstruction}\n\n${prepared.memorySystemBlock}`
+    : baseInstruction;
+
   let emittedAnyText = false;
   const wrappedEmit: SseEmitter = (event, data) => {
     if (event === 'text') emittedAnyText = true;
@@ -755,21 +841,60 @@ export async function executeAgentStream(req: AgentRunRequest, emit: SseEmitter)
       providerName: provider.name,
       model: provider.model,
       toolsAvailable: toolSpecs.length,
+      memoryDigestActive: prepared.digestActive,
     });
 
     switch (provider.type) {
       case 'gemini_builtin':
       case 'gemini_custom':
-        await runGeminiAgent(req, provider, toolSpecs, ctx, wrappedEmit);
+        await runGeminiAgent(
+          req,
+          provider,
+          toolSpecs,
+          ctx,
+          fullSystemInstruction,
+          prepared.messages,
+          prepared.digestActive,
+          wrappedEmit,
+          abortSignal
+        );
         break;
       case 'openai_compatible':
-        await runOpenAiCompatibleAgent(req, provider, toolSpecs, ctx, wrappedEmit);
+        await runOpenAiCompatibleAgent(
+          req,
+          provider,
+          toolSpecs,
+          ctx,
+          fullSystemInstruction,
+          prepared.messages,
+          prepared.digestActive,
+          wrappedEmit,
+          abortSignal
+        );
         break;
       case 'anthropic':
-        await runAnthropicAgent(req, provider, toolSpecs, ctx, wrappedEmit);
+        await runAnthropicAgent(
+          req,
+          provider,
+          toolSpecs,
+          ctx,
+          fullSystemInstruction,
+          prepared.messages,
+          prepared.digestActive,
+          wrappedEmit,
+          abortSignal
+        );
         break;
       case 'custom_http':
-        await runCustomHttpAgent(req, provider, wrappedEmit);
+        await runCustomHttpAgent(
+          req,
+          provider,
+          fullSystemInstruction,
+          prepared.messages,
+          prepared.digestActive,
+          wrappedEmit,
+          abortSignal
+        );
         break;
       default:
         throw new Error(`Unsupported provider type: ${String(provider.type)}`);
@@ -779,6 +904,7 @@ export async function executeAgentStream(req: AgentRunRequest, emit: SseEmitter)
   try {
     await runWithProvider(req.provider);
   } catch (primaryErr) {
+    if (abortSignal?.aborted) return;
     if (!emittedAnyText && req.fallbackProvider) {
       emit('thought', {
         text: `Primary provider (${req.provider.name}) failed (${primaryErr instanceof Error ? primaryErr.message : String(primaryErr)}). Failing over to ${req.fallbackProvider.name}...`,

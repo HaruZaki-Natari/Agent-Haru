@@ -38,7 +38,15 @@ async function startServer() {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
+    const abortController = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    });
+
     const emit = (event: string, data: unknown) => {
+      if (res.writableEnded || abortController.signal.aborted) return;
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
@@ -49,12 +57,16 @@ async function startServer() {
         res.end();
         return;
       }
-      await executeAgentStream(payload, emit);
+      await executeAgentStream(payload, emit, abortController.signal);
       emit('done', { ok: true });
     } catch (err) {
-      emit('error', { message: err instanceof Error ? err.message : String(err) });
+      if (!abortController.signal.aborted) {
+        emit('error', { message: err instanceof Error ? err.message : String(err) });
+      }
     } finally {
-      res.end();
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 
