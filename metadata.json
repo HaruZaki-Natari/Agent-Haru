@@ -1,8 +1,0 @@
-{
-  "name": "Agent-Haru",
-  "description": "High-speed multi-provider AI Agent studio with MCP connectors, GitHub workspace integration, custom plugins, and real-time tool execution.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}

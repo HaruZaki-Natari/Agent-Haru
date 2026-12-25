@@ -1,34 +1,513 @@
 <!doctype html>
-<html lang="en" class="dark">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Agent-Haru</title>
-    <meta
-      name="description"
-      content="High-speed multi-provider AI Agent studio with MCP connectors, GitHub workspace integration, custom plugins, and real-time tool execution."
-    />
-    <meta property="og:title" content="Agent-Haru" />
-    <meta
-      property="og:description"
-      content="High-speed multi-provider AI Agent studio with MCP connectors, GitHub workspace integration, custom plugins, and real-time tool execution."
-    />
-    <meta name="theme-color" content="#0F172A" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="AgentHaru" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-  </head>
-  <body class="bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100 antialiased selection:bg-blue-600/20 selection:text-blue-600 dark:selection:text-blue-300">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+<html lang="th">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Haru Dash — เกมวิ่งเก็บดาว</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; min-height: 100%; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body {
+    min-height: 100vh;
+    background: radial-gradient(1200px 600px at 50% -10%, #1e3a5f 0%, #0b1220 55%, #070b14 100%);
+    color: #e2e8f0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 18px 14px 28px; gap: 12px;
+  }
+  header { text-align: center; }
+  h1 { margin: 0; font-size: clamp(26px, 5vw, 40px); letter-spacing: .5px;
+       background: linear-gradient(90deg, #38bdf8, #22d3ee, #fbbf24);
+       -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { margin: 6px 0 0; color: #94a3b8; font-size: 14px; }
+  .hud {
+    width: min(960px, 100%); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+    background: rgba(15, 23, 42, .72); border: 1px solid rgba(56,189,248,.25); border-radius: 16px;
+    padding: 10px 14px; backdrop-filter: blur(6px);
+  }
+  .hud .score { font-size: 20px; font-weight: 800; color: #fff; }
+  .hud .best { color: #fbbf24; font-weight: 700; font-size: 14px; }
+  .hud .hearts { color: #fb7185; font-size: 18px; letter-spacing: 2px; }
+  .hud .spacer { flex: 1; }
+  .btn {
+    appearance: none; border: 1px solid rgba(148,163,184,.35); background: rgba(30,41,59,.9); color: #e2e8f0;
+    padding: 8px 14px; border-radius: 999px; font-size: 14px; font-weight: 700; cursor: pointer;
+  }
+  .btn:hover { background: rgba(51,65,85,.95); }
+  .btn.primary { background: linear-gradient(90deg, #0284c7, #06b6d4); border-color: transparent; color: #fff; }
+  .stage { position: relative; width: min(960px, 100%); }
+  canvas {
+    display: block; width: 100%; height: auto; border-radius: 20px;
+    border: 1px solid rgba(56,189,248,.35); box-shadow: 0 24px 60px rgba(0,0,0,.5);
+    background: #0f172a; touch-action: manipulation; cursor: pointer;
+  }
+  .overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; text-align: center; padding: 20px; border-radius: 20px;
+    background: rgba(2, 6, 23, .55); backdrop-filter: blur(2px);
+  }
+  .overlay[hidden] { display: none; }
+  .overlay h2 { margin: 0; font-size: clamp(24px, 5vw, 38px); color: #fff; }
+  .overlay p { margin: 0; color: #cbd5e1; line-height: 1.6; max-width: 520px; }
+  .overlay .big-btn {
+    margin-top: 8px; appearance: none; border: 0; cursor: pointer; color: #fff; font-weight: 800; font-size: 17px;
+    padding: 13px 30px; border-radius: 999px; background: linear-gradient(90deg, #0284c7, #06b6d4, #f59e0b);
+    box-shadow: 0 10px 26px rgba(2,132,199,.45);
+  }
+  .overlay .keys { font-size: 13px; color: #94a3b8; }
+  kbd { background: #1e293b; border: 1px solid #475569; border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; font-family: inherit; }
+  .foot { color: #64748b; font-size: 13px; text-align: center; }
+  .touch-jump { display: none; }
+  @media (pointer: coarse) { .touch-jump { display: inline-block; } }
+</style>
+</head>
+<body>
+  <header>
+    <h1>⭐ Haru Dash</h1>
+    <p class="sub">วิ่งเก็บดาว หลบหนามกับสิ่งกีดขวาง — กระโดดสองครั้งได้กลางอากาศ!</p>
+  </header>
+
+  <div class="hud">
+    <span class="score" id="score">0 m</span>
+    <span class="best" id="best">🏆 0 m</span>
+    <span class="hearts" id="hearts">♥♥♥</span>
+    <span class="spacer"></span>
+    <button class="btn touch-jump" id="btnJump" type="button">กระโดด ⤴</button>
+    <button class="btn" id="btnPause" type="button">พัก ⏸</button>
+    <button class="btn" id="btnSound" type="button">🔊 เสียง: เปิด</button>
+    <button class="btn primary" id="btnRestart" type="button">เริ่มใหม่ ↻</button>
+  </div>
+
+  <div class="stage">
+    <canvas id="game" width="900" height="450" aria-label="Haru Dash game canvas"></canvas>
+    <div class="overlay" id="startPanel">
+      <h2>พร้อมวิ่งรึยัง?</h2>
+      <p>กระโดดข้าม <b>หนาม</b> กับ <b>กล่อง</b> หลบ <b>ค้างคาว</b> แล้วเก็บ ⭐ ให้ได้ไกลที่สุด<br>โดนชนเสีย 1 ♥ — หมด 3 ♥ คือจบเกม!</p>
+      <button class="big-btn" id="btnStart" type="button">▶ เริ่มวิ่งเลย</button>
+      <p class="keys"><kbd>Space</kbd> / <kbd>↑</kbd> / แตะจอ = กระโดด (กดซ้ำกลางอากาศ = กระโดดสองชั้น) · <kbd>P</kbd> = พัก</p>
+    </div>
+    <div class="overlay" id="overPanel" hidden>
+      <h2>เกมโอเวอร์!</h2>
+      <p id="overText">วิ่งไปได้ 0 เมตร</p>
+      <button class="big-btn" id="btnAgain" type="button">↻ วิ่งอีกครั้ง</button>
+    </div>
+  </div>
+
+  <p class="foot">เวอร์ชันทดลองแรกของเกมใหม่ใน repo นี้ — เล่นในเบราว์เซอร์ได้เลย ไม่ต้องติดตั้งอะไรเพิ่ม</p>
+
+<script>
+(function () {
+  "use strict";
+  var canvas = document.getElementById("game");
+  var ctx = canvas.getContext("2d");
+  var W = canvas.width, H = canvas.height;
+  var GROUND_Y = 392;
+
+  var scoreEl = document.getElementById("score");
+  var bestEl = document.getElementById("best");
+  var heartsEl = document.getElementById("hearts");
+  var startPanel = document.getElementById("startPanel");
+  var overPanel = document.getElementById("overPanel");
+  var overText = document.getElementById("overText");
+  var btnPause = document.getElementById("btnPause");
+  var btnSound = document.getElementById("btnSound");
+
+  var best = 0;
+  try { best = parseInt(localStorage.getItem("haruDashBest") || "0", 10) || 0; } catch (e) { best = 0; }
+
+  var state = "ready"; // ready | playing | paused | over
+  var soundOn = true;
+  var audioCtx = null;
+
+  var player, obstacles, coins, particles, clouds, speed, distance, coinCount, lives, invincibleUntil, spawnTimer, coinTimer, time;
+
+  function reset() {
+    player = { x: 120, y: GROUND_Y - 52, w: 46, h: 52, vy: 0, grounded: true, jumps: 0, runPhase: 0 };
+    obstacles = [];
+    coins = [];
+    particles = [];
+    clouds = [];
+    for (var i = 0; i < 7; i++) {
+      clouds.push({ x: Math.random() * W, y: 30 + Math.random() * 110, s: 0.6 + Math.random() * 0.9, v: 0.3 + Math.random() * 0.5 });
+    }
+    speed = 5.2;
+    distance = 0;
+    coinCount = 0;
+    lives = 3;
+    invincibleUntil = 0;
+    spawnTimer = 70;
+    coinTimer = 40;
+    time = 0;
+    updateHud();
+  }
+
+  function updateHud() {
+    scoreEl.textContent = Math.floor(distance) + " m · ⭐ " + coinCount;
+    bestEl.textContent = "🏆 " + Math.floor(best) + " m";
+    heartsEl.textContent = lives > 0 ? new Array(lives + 1).join("♥") : "—";
+  }
+
+  function beep(freq, dur, type, delay) {
+    if (!soundOn) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      var t = audioCtx.currentTime + (delay || 0);
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.type = type || "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(t); osc.stop(t + dur + 0.02);
+    } catch (e) { /* เสียงใช้ไม่ได้ = ข้ามไป */ }
+  }
+
+  function startGame() {
+    reset();
+    state = "playing";
+    startPanel.hidden = true;
+    overPanel.hidden = true;
+    beep(523, 0.12, "triangle"); beep(659, 0.12, "triangle", 0.1); beep(784, 0.16, "triangle", 0.2);
+  }
+
+  function gameOver() {
+    state = "over";
+    var d = Math.floor(distance);
+    if (d > best) { best = d; try { localStorage.setItem("haruDashBest", String(best)); } catch (e) {} }
+    overText.textContent = "วิ่งไปได้ " + d + " เมตร · เก็บดาวได้ " + coinCount + " ดวง · สถิติสูงสุด " + Math.floor(best) + " เมตร";
+    overPanel.hidden = false;
+    beep(392, 0.18, "sawtooth"); beep(330, 0.18, "sawtooth", 0.16); beep(262, 0.3, "sawtooth", 0.32);
+    updateHud();
+  }
+
+  function jump() {
+    if (state === "ready" || state === "over") { startGame(); return; }
+    if (state !== "playing") return;
+    if (player.grounded) {
+      player.vy = -15.5; player.grounded = false; player.jumps = 1;
+      beep(520, 0.1, "triangle");
+      burst(player.x + 22, player.y + player.h, 6, "#e2e8f0");
+    } else if (player.jumps < 2) {
+      player.vy = -13.5; player.jumps = 2;
+      beep(700, 0.1, "triangle");
+      burst(player.x + 22, player.y + player.h, 10, "#7dd3fc");
+    }
+  }
+
+  function burst(x, y, n, color) {
+    for (var i = 0; i < n; i++) {
+      particles.push({
+        x: x, y: y,
+        vx: (Math.random() - 0.5) * 5, vy: -Math.random() * 4 - 1,
+        life: 22 + Math.random() * 14, maxLife: 36, r: 2 + Math.random() * 3, color: color
+      });
+    }
+  }
+
+  function spawnObstacle() {
+    var roll = Math.random();
+    if (roll < 0.42) {
+      obstacles.push({ type: "spike", x: W + 40, w: 34, h: 40, y: GROUND_Y - 40 });
+    } else if (roll < 0.78) {
+      obstacles.push({ type: "crate", x: W + 40, w: 44, h: 44, y: GROUND_Y - 44 });
+    } else {
+      obstacles.push({ type: "bat", x: W + 40, w: 46, h: 26, y: GROUND_Y - 105 - Math.random() * 35, flap: Math.random() * 6 });
+    }
+  }
+
+  function spawnCoins() {
+    var n = 3 + Math.floor(Math.random() * 3);
+    var baseY = GROUND_Y - 90 - Math.random() * 120;
+    for (var i = 0; i < n; i++) {
+      coins.push({ x: W + 40 + i * 52, y: baseY - Math.sin((i / Math.max(1, n - 1)) * Math.PI) * 26, r: 13, taken: false });
+    }
+  }
+
+  function hits(a, b) {
+    return a.x + 8 < b.x + b.w - (b.inset || 0) && a.x + a.w - 8 > b.x + (b.inset || 0) &&
+           a.y + 6 < b.y + b.h && a.y + a.h - 4 > b.y;
+  }
+
+  function update(dt) {
+    time += dt;
+    var i, c;
+    for (i = 0; i < clouds.length; i++) {
+      c = clouds[i];
+      c.x -= (c.v + speed * 0.12) * dt;
+      if (c.x < -140) { c.x = W + 60; c.y = 30 + Math.random() * 110; }
+    }
+    if (state !== "playing") { updateParticles(dt); return; }
+
+    speed = Math.min(11.5, speed + 0.0022 * dt);
+    distance += speed * 0.055 * dt;
+    player.runPhase += dt * (player.grounded ? speed * 0.06 : 0.1);
+
+    // ผู้เล่น
+    player.vy += 0.78 * dt;
+    player.y += player.vy * dt;
+    var floorY = GROUND_Y - player.h;
+    if (player.y >= floorY) {
+      if (!player.grounded && player.vy > 4) burst(player.x + 22, GROUND_Y, 5, "#cbd5e1");
+      player.y = floorY; player.vy = 0; player.grounded = true; player.jumps = 0;
+    } else {
+      player.grounded = false;
+    }
+
+    // สิ่งกีดขวาง
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnObstacle();
+      spawnTimer = Math.max(52, 130 - speed * 6) + Math.random() * 70;
+    }
+    for (i = obstacles.length - 1; i >= 0; i--) {
+      var o = obstacles[i];
+      o.x -= speed * dt;
+      if (o.type === "bat") { o.flap += dt * 0.35; o.y += Math.sin(o.flap) * 0.6 * dt; }
+      if (o.x + o.w < -60) { obstacles.splice(i, 1); continue; }
+      if (time > invincibleUntil && hits(player, o)) {
+        lives -= 1;
+        invincibleUntil = time + 70;
+        burst(player.x + 22, player.y + 26, 16, "#fb7185");
+        beep(160, 0.2, "sawtooth");
+        if (lives <= 0) { gameOver(); updateHud(); return; }
+        updateHud();
+      }
+    }
+
+    // เหรียญดาว
+    coinTimer -= dt;
+    if (coinTimer <= 0) { spawnCoins(); coinTimer = 110 + Math.random() * 130; }
+    for (i = coins.length - 1; i >= 0; i--) {
+      c = coins[i];
+      c.x -= speed * dt;
+      if (c.x < -40) { coins.splice(i, 1); continue; }
+      var dx = (player.x + player.w / 2) - c.x;
+      var dy = (player.y + player.h / 2) - c.y;
+      if (dx * dx + dy * dy < 52 * 52) {
+        coins.splice(i, 1);
+        coinCount += 1;
+        burst(c.x, c.y, 12, "#fbbf24");
+        beep(880, 0.09, "sine"); beep(1175, 0.12, "sine", 0.07);
+        updateHud();
+      }
+    }
+
+    updateParticles(dt);
+    updateHud();
+  }
+
+  function updateParticles(dt) {
+    for (var i = particles.length - 1; i >= 0; i--) {
+      var p = particles[i];
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 0.18 * dt; p.life -= dt;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawBackground() {
+    var grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, "#172554");
+    grad.addColorStop(0.55, "#0369a1");
+    grad.addColorStop(0.82, "#f59e0b");
+    grad.addColorStop(1, "#78350f");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // พระจันทร์
+    ctx.fillStyle = "#fef9c3";
+    ctx.beginPath(); ctx.arc(W - 120, 70, 30, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(254,249,195,.25)";
+    ctx.beginPath(); ctx.arc(W - 120, 70, 44, 0, Math.PI * 2); ctx.fill();
+
+    // เมฆ
+    ctx.fillStyle = "rgba(255,255,255,.75)";
+    clouds.forEach(function (c) {
+      ctx.save();
+      ctx.translate(c.x, c.y); ctx.scale(c.s, c.s);
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.arc(24, -6, 18, 0, Math.PI * 2);
+      ctx.arc(46, 0, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // ภูเขาไกล
+    ctx.fillStyle = "rgba(15,23,42,.55)";
+    var off = (distance * 2) % 460;
+    ctx.beginPath();
+    ctx.moveTo(-off, GROUND_Y);
+    for (var x = -off; x < W + 460; x += 230) {
+      ctx.lineTo(x + 115, GROUND_Y - 120);
+      ctx.lineTo(x + 230, GROUND_Y);
+    }
+    ctx.fill();
+
+    // พื้น
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+    ctx.fillStyle = "#22d3ee";
+    ctx.fillRect(0, GROUND_Y, W, 4);
+    ctx.fillStyle = "rgba(34,211,238,.28)";
+    var goff = (distance * (speed / 0.055)) % 56;
+    for (var gx = -goff; gx < W; gx += 56) ctx.fillRect(gx, GROUND_Y + 16, 28, 5);
+  }
+
+  function drawPlayer() {
+    var p = player;
+    ctx.save();
+    if (state === "playing" && time < invincibleUntil && Math.floor(time / 5) % 2 === 0) ctx.globalAlpha = 0.35;
+    var squash = p.grounded ? 1 : Math.max(0.82, Math.min(1.18, 1 + p.vy * 0.012));
+    ctx.translate(p.x + p.w / 2, p.y + p.h);
+    ctx.scale(2 - squash > 1.18 ? 1.18 : 2 - squash, squash);
+    ctx.translate(-(p.x + p.w / 2), -(p.y + p.h));
+
+    // เท้า
+    ctx.fillStyle = "#0e7490";
+    var step = p.grounded ? Math.sin(p.runPhase) * 5 : 3;
+    roundRect(p.x + 6, p.y + p.h - 8 - (step > 0 ? 3 : 0), 15, 9, 4); ctx.fill();
+    roundRect(p.x + 25, p.y + p.h - 8 - (step < 0 ? 3 : 0), 15, 9, 4); ctx.fill();
+
+    // ตัว
+    var bodyGrad = ctx.createLinearGradient(p.x, p.y, p.x, p.y + p.h);
+    bodyGrad.addColorStop(0, "#7dd3fc"); bodyGrad.addColorStop(1, "#0284c7");
+    ctx.fillStyle = bodyGrad;
+    roundRect(p.x + 3, p.y + 6, p.w - 6, p.h - 12, 16); ctx.fill();
+
+    // หูแมว
+    ctx.fillStyle = "#0284c7";
+    ctx.beginPath();
+    ctx.moveTo(p.x + 10, p.y + 10); ctx.lineTo(p.x + 15, p.y - 4); ctx.lineTo(p.x + 24, p.y + 8);
+    ctx.moveTo(p.x + p.w - 24, p.y + 8); ctx.lineTo(p.x + p.w - 15, p.y - 4); ctx.lineTo(p.x + p.w - 10, p.y + 10);
+    ctx.fill();
+
+    // ท้อง + แก้ม + ตา
+    ctx.fillStyle = "rgba(255,255,255,.85)";
+    ctx.beginPath(); ctx.ellipse(p.x + p.w / 2, p.y + p.h - 16, 11, 9, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(251,113,133,.75)";
+    ctx.beginPath(); ctx.arc(p.x + p.w - 12, p.y + 28, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.arc(p.x + p.w - 16, p.y + 22, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath(); ctx.arc(p.x + p.w - 13, p.y + 22 + (p.grounded ? 0 : 2), 4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawObstacle(o) {
+    ctx.save();
+    if (o.type === "spike") {
+      ctx.fillStyle = "#e2e8f0";
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y + o.h); ctx.lineTo(o.x + o.w / 2, o.y); ctx.lineTo(o.x + o.w, o.y + o.h);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#f43f5e";
+      ctx.beginPath();
+      ctx.moveTo(o.x + o.w / 2 - 5, o.y + 12); ctx.lineTo(o.x + o.w / 2, o.y); ctx.lineTo(o.x + o.w / 2 + 5, o.y + 12);
+      ctx.closePath(); ctx.fill();
+    } else if (o.type === "crate") {
+      ctx.fillStyle = "#92400e";
+      roundRect(o.x, o.y, o.w, o.h, 5); ctx.fill();
+      ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 4; ctx.stroke();
+      ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(o.x + 5, o.y + 5); ctx.lineTo(o.x + o.w - 5, o.y + o.h - 5);
+      ctx.moveTo(o.x + o.w - 5, o.y + 5); ctx.lineTo(o.x + 5, o.y + o.h - 5);
+      ctx.stroke();
+    } else {
+      var flap = Math.sin(o.flap) * 10;
+      ctx.fillStyle = "#312e81";
+      ctx.beginPath(); ctx.ellipse(o.x + o.w / 2, o.y + o.h / 2 + 4, 14, 10, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(o.x + 12, o.y + 12); ctx.lineTo(o.x - 8, o.y - 4 - flap); ctx.lineTo(o.x + 16, o.y + 18);
+      ctx.moveTo(o.x + o.w - 12, o.y + 12); ctx.lineTo(o.x + o.w + 8, o.y - 4 - flap); ctx.lineTo(o.x + o.w - 16, o.y + 18);
+      ctx.fill();
+      ctx.fillStyle = "#f43f5e";
+      ctx.beginPath(); ctx.arc(o.x + o.w - 10, o.y + 12, 3, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawCoin(c) {
+    var sq = Math.abs(Math.cos(time * 0.06 + c.x * 0.01));
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.scale(Math.max(0.25, sq), 1);
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath(); ctx.arc(0, 0, c.r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#b45309"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = "#fffbeb";
+    ctx.font = "bold 15px system-ui, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("★", 0, 1);
+    ctx.restore();
+  }
+
+  function draw() {
+    drawBackground();
+    coins.forEach(drawCoin);
+    obstacles.forEach(drawObstacle);
+    drawPlayer();
+    particles.forEach(function (p) {
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+    if (state === "paused") {
+      ctx.fillStyle = "rgba(2,6,23,.55)";
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 34px system-ui, sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("พักเกมอยู่ — กด P หรือปุ่มพักเพื่อเล่นต่อ", W / 2, H / 2);
+    }
+  }
+
+  var lastTs = 0;
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    var dt = lastTs ? Math.min(2.5, Math.max(0.4, (ts - lastTs) / 16.667)) : 1;
+    lastTs = ts;
+    update(dt);
+    draw();
+  }
+
+  function togglePause() {
+    if (state === "playing") { state = "paused"; btnPause.textContent = "เล่นต่อ ▶"; }
+    else if (state === "paused") { state = "playing"; btnPause.textContent = "พัก ⏸"; }
+  }
+
+  document.getElementById("btnStart").addEventListener("click", function (e) { e.stopPropagation(); startGame(); });
+  document.getElementById("btnAgain").addEventListener("click", function (e) { e.stopPropagation(); startGame(); });
+  document.getElementById("btnRestart").addEventListener("click", function () { startGame(); });
+  document.getElementById("btnJump").addEventListener("click", function (e) { e.stopPropagation(); jump(); });
+  btnPause.addEventListener("click", function () { togglePause(); });
+  btnSound.addEventListener("click", function () {
+    soundOn = !soundOn;
+    btnSound.textContent = soundOn ? "🔊 เสียง: เปิด" : "🔇 เสียง: ปิด";
+    if (soundOn) beep(784, 0.1, "triangle");
+  });
+  canvas.addEventListener("pointerdown", function (e) { e.preventDefault(); jump(); });
+  window.addEventListener("keydown", function (e) {
+    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") { e.preventDefault(); if (!e.repeat) jump(); }
+    else if (e.code === "KeyP") { togglePause(); }
+    else if (e.code === "Enter" && (state === "ready" || state === "over")) { startGame(); }
+  });
+
+  reset();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
 </html>

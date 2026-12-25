@@ -1,8 +1,5 @@
 # AGENTS.md — กฎประจำ repo นี้สำหรับ AI Agent (รวม Arena AI)
 
-> ไฟล์นี้คือ "บันทึกถาวร" ที่เจ้าของ repo ฝากไว้ ให้ AI agent ทุกครั้งที่เปิด repo นี้
-> (รวม Arena AI ในเซสชันต่อ ๆ ไป) ทำตามกฎด้านล่างโดยไม่ต้องถามซ้ำ
-
 ## 🔴 กฎเหล็กถาวร — ให้จำและทำตามทุกเซสชัน ไม่ต้องถามซ้ำ
 
 เมื่อ **Build ผ่าน / ติ๊กถูก ✓** แล้ว ให้ทำแค่นี้พอ:
@@ -16,17 +13,3 @@
 สรุป: **Build ติ๊กถูกแล้ว → Push → จบ ง่าย ๆ แค่นั้น**
 
 ยกเว้น: ถ้างานนั้น build ยังไม่เคยผ่านเลย ให้แก้ error ให้ผ่านก่อน พอผ่านแล้วใช้กฎนี้ทันที
-
-## โครง repo โดยย่อ
-
-- เว็บแอพเดิม: root (`src/`, `server.ts`, `package.json`) — React + Express
-- แอพ Android จริง: `android-native/` — Kotlin + Jetpack Compose (ไม่ใช่เว็บห่อ)
-- รีลีส APK: `.github/workflows/release-native-apk.yml` (แท็ก `v*` หรือ Run workflow)
-  - ไฟล์ที่รีลีส: `Agent-Haru-Native-vX.Y.Z.apk` (ติดตั้งได้เลย, debug-signed)
-    และ `...-unsigned.apk` (ไว้เซ็น keystore เองก่อนขึ้น Play Store)
-- `.github/workflows/release-apk.yml` เป็นตัวเก่า (Capacitor ห่อเว็บ) — manual-only ไม่ใช้แล้ว
-
-## โทนการทำงานกับผู้ใช้
-
-- ตอบสั้น กระชับ ตรงประเด็น (ผู้ใช้ไม่ชอบรอและไม่ชอบข้อความยาวยืด)
-- งานแก้เล็ก ๆ ให้แก้เฉพาะจุดที่เกี่ยวข้อง ไม่ refactor เกินขอบเขต
