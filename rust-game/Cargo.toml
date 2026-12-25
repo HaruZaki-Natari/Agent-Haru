@@ -15,7 +15,7 @@ web-sys = { version = "0.3", features = [
     "document",
     "element",
     "html_canvas_element",
-    "canvas_rendering_context_2d",
+    "CanvasRenderingContext2d",
     "dom_rect",
     "event",
     "event_target",
