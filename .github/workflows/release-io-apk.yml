@@ -89,12 +89,23 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Download wasm-bindgen CLI (matches Cargo.toml)
+      - name: Download wasm-bindgen CLI (latest release, exact asset resolved via API)
         shell: bash
         run: |
           mkdir -p /tmp/wb
-          curl -fsSL -o /tmp/wb.tar.gz \
-            "https://github.com/rust-lang/wasm-bindgen/releases/download/0.2.100/wasm-bindgen-0.2.100-x86_64-unknown-linux-musl.tar.gz"
+          python3 - <<'PYEOF'
+          import json, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/rust-lang/wasm-bindgen/releases/latest",
+              headers={"User-Agent": "haru-io-ci"})
+          d = json.load(urllib.request.urlopen(req))
+          print("wasm-bindgen release:", d["tag_name"])
+          assets = [a for a in d["assets"] if "x86_64-unknown-linux-musl" in a["name"]]
+          assert assets, "no linux musl asset found"
+          url = assets[0]["browser_download_url"]
+          print("downloading:", url)
+          urllib.request.urlretrieve(url, "/tmp/wb.tar.gz")
+          PYEOF
           tar -xzf /tmp/wb.tar.gz -C /tmp/wb
           WB="$(find /tmp/wb -name wasm-bindgen -type f | head -n1)"
           echo "wasm-bindgen binary: $WB"
