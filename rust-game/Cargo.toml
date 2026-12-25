@@ -23,6 +23,8 @@ web-sys = { version = "0.3", features = [
     "PointerEvent",
     "Storage",
     "CssStyleDeclaration",
+    "HtmlElement",
+    "TextMetrics",
 ] }
 js-sys = "0.3"
 

@@ -108,8 +108,29 @@ jobs:
           if [ "$STATUS" -ne 0 ]; then
             echo "## Rust build errors" >> "$GITHUB_STEP_SUMMARY"
             grep -E "^error(\[|:)" wasm-build.log 2>/dev/null | head -n 120 >> "$GITHUB_STEP_SUMMARY" || true
-            grep -E "^error(\[|:)" wasm-build.log 2>/dev/null | head -n 25 | while IFS= read -r line; do echo "::error::$line"; done
-            grep -A12 -m1 "^error" wasm-build.log 2>/dev/null | while IFS= read -r line; do echo "::error::CTX $line"; done
+            python3 - <<'PYEOF'
+          import pathlib
+          lines = pathlib.Path("wasm-build.log").read_text(errors="ignore").splitlines()
+          out = []
+          i = 0
+          while i < len(lines) and len(out) < 30:
+              if lines[i].startswith("error"):
+                  block = [lines[i].strip()]
+                  j = i + 1
+                  while j < len(lines) and j < i + 12 and not lines[j].startswith("error"):
+                      s2 = lines[j].strip()
+                      if s2.startswith("-->") or s2.startswith("|") or "expected" in s2 or "not found" in s2 or "no method" in s2 or "cannot" in s2 or "mismatched" in s2:
+                          block.append(s2)
+                      j += 1
+                  msg = " ".join(block)[:600].replace("%", "%25")
+                  print(f"::error::{msg}")
+                  out.append(msg)
+                  i = j
+              else:
+                  i += 1
+          pathlib.Path("wasm-errors.txt").write_text("\n".join(out))
+          PYEOF
+            cat wasm-errors.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
             exit "$STATUS"
           fi
 

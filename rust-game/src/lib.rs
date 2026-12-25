@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{CanvasRenderingContext2d, Element, HtmlCanvasElement, KeyboardEvent, PointerEvent};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlElement, KeyboardEvent, PointerEvent};
 
 const W: f64 = 960.0;
 const H: f64 = 540.0;
@@ -30,16 +30,16 @@ fn window() -> web_sys::Window {
 fn document() -> web_sys::Document {
     window().document().expect("document")
 }
-fn el(id: &str) -> Element {
+fn el(id: &str) -> HtmlElement {
     document().get_element_by_id(id).expect("missing element id")
 }
-fn set_text(e: &Element, s: &str) {
+fn set_text(e: &HtmlElement, s: &str) {
     e.set_text_content(Some(s));
 }
-fn show(e: &Element, v: &str) {
+fn show(e: &HtmlElement, v: &str) {
     let _ = e.style().set_property("display", v);
 }
-fn hide(e: &Element) {
+fn hide(e: &HtmlElement) {
     let _ = e.style().set_property("display", "none");
 }
 fn storage_get(k: &str) -> Option<String> {
@@ -159,10 +159,9 @@ fn txt(ctx: &CanvasRenderingContext2d, msg: &str, x: f64, y: f64, size: f64, col
         if bold { "700" } else { "400" },
         size as i32
     ));
-    ctx.set_text_align(web_sys::TextAlign::Center);
-    ctx.set_text_baseline(web_sys::TextBaseline::Middle);
+    let w = ctx.measure_text(msg).width();
     ctx.set_fill_style(&JsValue::from_str(color));
-    ctx.fill_text(msg, x, y);
+    ctx.fill_text(msg, x - w / 2.0, y + size * 0.35);
     ctx.set_global_alpha(1.0);
 }
 
@@ -405,7 +404,7 @@ const SL_CENTER: V = V { x: 1200.0, y: 1200.0 };
 const SL_R: f64 = 1150.0;
 const ORB_COLORS: [&str; 6] = ["#22d3ee", "#f472b6", "#fbbf24", "#34d399", "#a78bfa", "#fb7185"];
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Orb {
     pos: V,
     r: f64,
@@ -487,27 +486,27 @@ impl Slither {
         self.trail = make_trail(SL_CENTER, 0.0, 42);
         self.angle = 0.0;
         self.len = 42.0;
-        self.orbs = (0..240).map(|_| spawn_orb(rng)).collect();
+        self.orbs = Vec::with_capacity(240);
+        for _ in 0..240 {
+            self.orbs.push(spawn_orb(rng));
+        }
         let names = ["น้องมุก", "พี่หมี", "เจ้าแมว", "สายฟ้า", "น้องฝน", "พี่ช้าง"];
         let colors = ["#f472b6", "#fbbf24", "#a78bfa", "#fb7185", "#34d399", "#60a5fa"];
-        self.snakes = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| {
-                let mut s = SnakeAI {
-                    name: n,
-                    color: colors[i % colors.len()],
-                    trail: Vec::new(),
-                    angle: 0.0,
-                    len: 40.0,
-                    speed: 3.0,
-                    wander: 0.0,
-                    turn: 0.0,
-                };
-                reset_snake(&mut s, rng);
-                s
-            })
-            .collect();
+        self.snakes = Vec::with_capacity(names.len());
+        for (i, n) in names.iter().enumerate() {
+            let mut s = SnakeAI {
+                name: n,
+                color: colors[i % colors.len()],
+                trail: Vec::new(),
+                angle: 0.0,
+                len: 40.0,
+                speed: 3.0,
+                wander: 0.0,
+                turn: 0.0,
+            };
+            reset_snake(&mut s, rng);
+            self.snakes.push(s);
+        }
         self.eaten = 0;
         self.boosting = false;
         self.boost_drop = 0.0;
@@ -743,7 +742,7 @@ struct AgarCell {
     heading: f64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Pellet {
     pos: V,
     r: f64,
@@ -786,21 +785,25 @@ impl Agar {
         self.player_pos = V::new(AG_WORLD / 2.0, AG_WORLD / 2.0);
         self.player_r = 18.0;
         let names = ["มุกจัง", "หมีโต", "แมวส้ม", "สายฟ้า", "ฝนหวาน", "ช้างยักษ์", "น้องโป"];
-        self.cells = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| random_cell(rng, n, CELL_COLORS[i % CELL_COLORS.len()], rng.range(13.0, 34.0)))
-            .collect();
-        self.pellets = (0..320)
-            .map(|_| Pellet {
+        self.cells = Vec::with_capacity(names.len());
+        for (i, n) in names.iter().enumerate() {
+            let r0 = rng.range(13.0, 34.0);
+            self.cells.push(random_cell(rng, n, CELL_COLORS[i % CELL_COLORS.len()], r0));
+        }
+        self.pellets = Vec::with_capacity(320);
+        for _ in 0..320 {
+            self.pellets.push(Pellet {
                 pos: V::new(rng.range(20.0, AG_WORLD - 20.0), rng.range(20.0, AG_WORLD - 20.0)),
                 r: rng.range(4.0, 8.0),
                 color: rng.pick(&PELLET_COLORS),
-            })
-            .collect();
-        self.viruses = (0..12)
-            .map(|_| Virus { pos: V::new(rng.range(60.0, AG_WORLD - 60.0), rng.range(60.0, AG_WORLD - 60.0)) })
-            .collect();
+            });
+        }
+        self.viruses = Vec::with_capacity(12);
+        for _ in 0..12 {
+            let vx = rng.range(60.0, AG_WORLD - 60.0);
+            let vy = rng.range(60.0, AG_WORLD - 60.0);
+            self.viruses.push(Virus { pos: V::new(vx, vy) });
+        }
         self.eaten = 0;
         self.iframes_until = 0.0;
         self.shake = 0.0;
@@ -918,7 +921,8 @@ fn update_agar(st: &mut Agar, input: &Input, rng: &mut Rng, particles: &mut Vec<
                 st.cells[i].r = nr;
                 let name = st.cells[j].name;
                 let color = st.cells[j].color;
-                st.cells[j] = random_cell(rng, name, color, rng.range(13.0, 22.0));
+                let r0 = rng.range(13.0, 22.0);
+                st.cells[j] = random_cell(rng, name, color, r0);
                 burst(particles, qi, 14, color, rng);
             }
         }
@@ -935,7 +939,8 @@ fn update_agar(st: &mut Agar, input: &Input, rng: &mut Rng, particles: &mut Vec<
             burst(particles, cpos, 22, st.cells[ci].color, rng);
             let name = st.cells[ci].name;
             let color = st.cells[ci].color;
-            st.cells[ci] = random_cell(rng, name, color, rng.range(13.0, 22.0));
+            let r0 = rng.range(13.0, 22.0);
+            st.cells[ci] = random_cell(rng, name, color, r0);
             st.shake = 5.0;
         } else if cr > st.player_r * 1.12 && d2 < (cr - st.player_r * 0.2) * (cr - st.player_r * 0.2) {
             st.over = true;
@@ -1162,28 +1167,30 @@ impl Diep {
         self.kills = 0;
         self.over = false;
         self.bullets.clear();
-        self.shapes = (0..42).map(|_| spawn_shape(rng, self.pos)).collect();
+        self.shapes = Vec::with_capacity(42);
+        for _ in 0..42 {
+            let anchor = self.pos;
+            self.shapes.push(spawn_shape(rng, anchor));
+        }
         let names = ["รถถังแดง", "รถถังน้ำเงิน", "รถถังเขียว", "รถถังม่วง"];
         let colors = ["#ef4444", "#3b82f6", "#22c55e", "#a855f7"];
-        self.tanks = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| {
-                let mut t = TankAI {
-                    pos: V::zero(),
-                    aim: 0.0,
-                    heading: 0.0,
-                    hp: 85.0,
-                    max_hp: 85.0,
-                    cool: 40.0,
-                    wander: 80.0,
-                    color: colors[i % colors.len()],
-                    name: n,
-                };
-                reset_tank(&mut t, rng, self.pos);
-                t
-            })
-            .collect();
+        self.tanks = Vec::with_capacity(names.len());
+        for (i, n) in names.iter().enumerate() {
+            let anchor = self.pos;
+            let mut t = TankAI {
+                pos: V::zero(),
+                aim: 0.0,
+                heading: 0.0,
+                hp: 85.0,
+                max_hp: 85.0,
+                cool: 40.0,
+                wander: 80.0,
+                color: colors[i % colors.len()],
+                name: n,
+            };
+            reset_tank(&mut t, rng, anchor);
+            self.tanks.push(t);
+        }
     }
     fn score(&self) -> f64 {
         self.level as f64 * 100.0 + self.xp_total + self.kills as f64 * 50.0
@@ -1475,21 +1482,21 @@ struct Engine {
     canvas: HtmlCanvasElement,
     ctx: CanvasRenderingContext2d,
     hero_ctx: CanvasRenderingContext2d,
-    menu_el: Element,
-    game_el: Element,
-    hud_title: Element,
-    hud_score: Element,
-    hud_sub: Element,
-    help_el: Element,
-    over_el: Element,
-    over_text: Element,
-    boost_btn: Element,
-    upgrade_bar: Element,
-    up_points: Element,
-    pause_btn: Element,
-    best_slither: Element,
-    best_agar: Element,
-    best_diep: Element,
+    menu_el: HtmlElement,
+    game_el: HtmlElement,
+    hud_title: HtmlElement,
+    hud_score: HtmlElement,
+    hud_sub: HtmlElement,
+    help_el: HtmlElement,
+    over_el: HtmlElement,
+    over_text: HtmlElement,
+    boost_btn: HtmlElement,
+    upgrade_bar: HtmlElement,
+    up_points: HtmlElement,
+    pause_btn: HtmlElement,
+    best_slither: HtmlElement,
+    best_agar: HtmlElement,
+    best_diep: HtmlElement,
     input: Input,
     rng: Rng,
     particles: Vec<Particle>,
