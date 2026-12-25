@@ -307,7 +307,7 @@ class AgentClient {
                         "(เช็ค Base URL, API Key และชื่อโมเดลในตั้งค่า)"
                 )
             }
-            val source = resp.body?.source() ?: throw ChatStreamException("เซิร์ฟเวอร์ตอบกลับมาโดยไม่มีเนื้อหา")
+            val source = resp.body?.source() ?: throw ChatStreamException("API ตอบกลับมาโดยไม่มีเนื้อหา")
             while (true) {
                 val line = source.readUtf8Line() ?: break
                 handleDirectLine(line, sink)

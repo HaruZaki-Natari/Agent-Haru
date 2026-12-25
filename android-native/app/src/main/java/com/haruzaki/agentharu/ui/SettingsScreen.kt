@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -249,6 +250,7 @@ fun SettingsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp
                     )
+                    Spacer(Modifier.width(8.dp))
                 }
                 Text(if (testing) "กำลังทดสอบ…" else "ทดสอบการเชื่อมต่อ")
             }
