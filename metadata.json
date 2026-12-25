@@ -1,5 +1,8 @@
 {
   "name": "Agent-Haru",
-  "description": "Minimal web server scaffold for imported repository HaruZaki-Natari/Agent-Haru",
-  "requestFramePermissions": []
+  "description": "High-speed multi-provider AI Agent studio with MCP connectors, GitHub workspace integration, custom plugins, and real-time tool execution.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
