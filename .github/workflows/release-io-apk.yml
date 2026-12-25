@@ -89,29 +89,12 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Download wasm-bindgen CLI (latest release, exact asset resolved via API)
+      - name: Install wasm-bindgen CLI via Cargo (version always matches the crate)
         shell: bash
         run: |
-          mkdir -p /tmp/wb
-          python3 - <<'PYEOF'
-          import json, urllib.request
-          req = urllib.request.Request(
-              "https://api.github.com/repos/rust-lang/wasm-bindgen/releases/latest",
-              headers={"User-Agent": "haru-io-ci"})
-          d = json.load(urllib.request.urlopen(req))
-          print("wasm-bindgen release:", d["tag_name"])
-          assets = [a for a in d["assets"] if "x86_64-unknown-linux-musl" in a["name"]]
-          assert assets, "no linux musl asset found"
-          url = assets[0]["browser_download_url"]
-          print("downloading:", url)
-          urllib.request.urlretrieve(url, "/tmp/wb.tar.gz")
-          PYEOF
-          tar -xzf /tmp/wb.tar.gz -C /tmp/wb
-          WB="$(find /tmp/wb -name wasm-bindgen -type f | head -n1)"
-          echo "wasm-bindgen binary: $WB"
-          chmod +x "$WB"
-          echo "WB=$WB" >> "$GITHUB_ENV"
-          "$WB" --version
+          cargo install wasm-bindgen-cli --locked
+          echo "WB=$HOME/.cargo/bin/wasm-bindgen" >> "$GITHUB_ENV"
+          "$HOME/.cargo/bin/wasm-bindgen" --version
 
       - name: Build Rust games to WebAssembly
         shell: bash
