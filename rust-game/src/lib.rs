@@ -31,7 +31,11 @@ fn document() -> web_sys::Document {
     window().document().expect("document")
 }
 fn el(id: &str) -> HtmlElement {
-    document().get_element_by_id(id).expect("missing element id")
+    document()
+        .get_element_by_id(id)
+        .expect("missing element id")
+        .dyn_into()
+        .expect("element is not an HtmlElement")
 }
 fn set_text(e: &HtmlElement, s: &str) {
     e.set_text_content(Some(s));
@@ -159,7 +163,7 @@ fn txt(ctx: &CanvasRenderingContext2d, msg: &str, x: f64, y: f64, size: f64, col
         if bold { "700" } else { "400" },
         size as i32
     ));
-    let w = ctx.measure_text(msg).width();
+    let w = ctx.measure_text(msg).map(|m| m.width()).unwrap_or(msg.len() as f64 * size * 0.6);
     ctx.set_fill_style(&JsValue::from_str(color));
     ctx.fill_text(msg, x - w / 2.0, y + size * 0.35);
     ctx.set_global_alpha(1.0);
@@ -1928,7 +1932,7 @@ fn attach(engine: &Rc<RefCell<Engine>>) {
             Box::new(move |evt: PointerEvent| {
                 evt.prevent_default();
                 let mut eng = ec.borrow_mut();
-                let pos = eng.client_to_logical(evt.client_x(), evt.client_y());
+                let pos = eng.client_to_logical(evt.client_x() as f64, evt.client_y() as f64);
                 eng.input.aim = pos;
                 eng.input.seen_pointer = true;
                 eng.input.pointers.insert(evt.pointer_id(), PointerInfo { pos, start: pos });
@@ -1947,7 +1951,7 @@ fn attach(engine: &Rc<RefCell<Engine>>) {
         let cb = Closure::wrap(
             Box::new(move |evt: PointerEvent| {
                 let mut eng = ec.borrow_mut();
-                let pos = eng.client_to_logical(evt.client_x(), evt.client_y());
+                let pos = eng.client_to_logical(evt.client_x() as f64, evt.client_y() as f64);
                 eng.input.aim = pos;
                 eng.input.seen_pointer = true;
                 if let Some(p) = eng.input.pointers.get_mut(&evt.pointer_id()) {
