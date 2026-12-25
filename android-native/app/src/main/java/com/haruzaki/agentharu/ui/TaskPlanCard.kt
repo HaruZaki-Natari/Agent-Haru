@@ -17,7 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -62,7 +62,7 @@ private fun PlanStatusIcon(status: PlanStatus) {
             color = MaterialTheme.colorScheme.primary
         )
         PlanStatus.ERROR -> Icon(
-            imageVector = Icons.Filled.Cancel,
+            imageVector = Icons.Filled.Close,
             contentDescription = "ผิดพลาด",
             tint = MaterialTheme.colorScheme.error,
             modifier = Modifier.size(18.dp)

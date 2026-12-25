@@ -182,10 +182,10 @@ class AgentClient {
         currentCall = call
         call.execute().use { resp ->
             if (!resp.isSuccessful) {
-                val text = resp.body.string()
+                val text = resp.body?.string().orEmpty()
                 throw ChatStreamException("เซิร์ฟเวอร์ตอบ HTTP ${resp.code}: ${text.take(200)}")
             }
-            val source = resp.body.source()
+            val source = resp.body?.source() ?: throw ChatStreamException("เซิร์ฟเวอร์ตอบกลับมาโดยไม่มีเนื้อหา")
             var eventName = "message"
             while (true) {
                 val line = source.readUtf8Line() ?: break
@@ -301,13 +301,13 @@ class AgentClient {
         currentCall = call
         call.execute().use { resp ->
             if (!resp.isSuccessful) {
-                val text = resp.body.string()
+                val text = resp.body?.string().orEmpty()
                 throw ChatStreamException(
                     "API ตอบ HTTP ${resp.code}: ${text.take(300)} " +
                         "(เช็ค Base URL, API Key และชื่อโมเดลในตั้งค่า)"
                 )
             }
-            val source = resp.body.source()
+            val source = resp.body?.source() ?: throw ChatStreamException("เซิร์ฟเวอร์ตอบกลับมาโดยไม่มีเนื้อหา")
             while (true) {
                 val line = source.readUtf8Line() ?: break
                 handleDirectLine(line, sink)
