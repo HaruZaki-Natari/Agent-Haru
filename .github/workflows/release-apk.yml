@@ -1,11 +1,12 @@
-name: Build & Release Android APK
+name: Build & Release Android APK (legacy web wrapper)
+
+# LEGACY / MANUAL ONLY: this Capacitor web-wrapper pipeline is superseded by
+# release-native-apk.yml (the from-scratch Kotlin app in android-native/).
+# It no longer triggers on push/tag, so it cannot collide with the native
+# release when a v* tag is pushed. Kept only for anyone who explicitly wants
+# to rebuild the old web-wrapped APK by hand.
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       version:
