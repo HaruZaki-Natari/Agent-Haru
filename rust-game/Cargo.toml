@@ -11,18 +11,18 @@ crate-type = ["cdylib"]
 [dependencies]
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [
-    "window",
-    "document",
-    "element",
-    "html_canvas_element",
+    "Window",
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
     "CanvasRenderingContext2d",
-    "dom_rect",
-    "event",
-    "event_target",
-    "keyboard_event",
-    "pointer_event",
-    "storage",
-    "css_style_declaration",
+    "DomRect",
+    "Event",
+    "EventTarget",
+    "KeyboardEvent",
+    "PointerEvent",
+    "Storage",
+    "CssStyleDeclaration",
 ] }
 js-sys = "0.3"
 
